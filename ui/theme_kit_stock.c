@@ -325,9 +325,11 @@ static void np_time_refresh(void){
 }
 static void np_layout(void){
     int on = g_np_shown && !g_np_scrub;
-    /* the progress ring shows with the controls; it is faded, never hidden, as ui.c's seek reads its place */
+    /* the progress ring shows with the controls; it is faded, never hidden, as ui.c's seek reads its place. The fade
+     * is a state style: ui.c writes the arcs' default-state opa (40% while a book's chapters load, then full), which
+     * must neither show the ring on the bare cover nor draw it through a layer on every spin frame. */
     if(g_np_ring && lv_obj_get_style_opa(g_np_ring, 0) != (on ? LV_OPA_COVER : LV_OPA_TRANSP))
-        lv_obj_set_style_opa(g_np_ring, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_opa(g_np_ring, on ? LV_OPA_COVER : LV_OPA_TRANSP, LV_STATE_USER_3);
     if(on) np_time_refresh();
     np_show(g_np_ctrl, g_np_shown && !g_np_scrub);
     np_show(g_np_dim, g_np_shown && !g_np_scrub);   /* turning shows the bare cover, as stock */
@@ -446,7 +448,7 @@ static void stock_np(const np_parts_t *p){
     lv_obj_set_style_arc_opa(p->ring, LV_OPA_COVER, LV_PART_INDICATOR | LV_STATE_USER_3);
     lv_obj_set_style_bg_opa(p->ring, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_USER_3);
     lv_obj_add_state(p->ring, LV_STATE_USER_3);
-    lv_obj_set_style_opa(p->ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_opa(p->ring, LV_OPA_TRANSP, LV_STATE_USER_3);
 
     /* every control lives in one layer the tap shows and hides */
     g_np_ctrl = lv_obj_create(p->root);
@@ -460,19 +462,20 @@ static void stock_np(const np_parts_t *p){
                           p->dots[0], p->dots[1] };
     for(unsigned i = 0; i < sizeof layer / sizeof layer[0]; i++) if(layer[i]) lv_obj_set_parent(layer[i], g_np_ctrl);
 
-    /* scrolling title and the artist, centred near the top, narrow enough for the round edge (the face has one
-     * weight, so the title stands out by size) */
-    lv_obj_set_width(p->title, 250);
+    /* scrolling title and the artist, centred near the top, inside the progress ring (its inner edge is 161 px from
+     * the centre: 210 px fits at the title's first glyph row, y~64). The face has one weight, so the title stands
+     * out by size. */
+    lv_obj_set_width(p->title, 210);
     lv_label_set_long_mode(p->title, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_font(p->title, TF(UI_28), 0);
     lv_obj_set_style_text_color(p->title, TC(ON_ACCENT), 0);
     lv_obj_set_style_text_align(p->title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(p->title, LV_ALIGN_TOP_MID, 0, 52);
-    lv_obj_set_width(p->artist, 220);
+    lv_obj_align(p->title, LV_ALIGN_TOP_MID, 0, 58);
+    lv_obj_set_width(p->artist, 200);
     lv_obj_set_style_text_font(p->artist, TF(UI_16), 0);
     lv_obj_set_style_text_color(p->artist, TC(TEXT_SECONDARY), 0);
     lv_obj_set_style_text_align(p->artist, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(p->artist, LV_ALIGN_TOP_MID, 0, 94);
+    lv_obj_align(p->artist, LV_ALIGN_TOP_MID, 0, 98);
     lv_obj_add_flag(p->album, LV_OBJ_FLAG_HIDDEN);
     if(p->pos) lv_obj_add_flag(p->pos, LV_OBJ_FLAG_HIDDEN);
 
