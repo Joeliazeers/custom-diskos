@@ -416,6 +416,9 @@ void custom_ov_feed_playing(int playing);
 void lyrics_create(lv_obj_t *root);
 void lyrics_open(void);                     /* fetch current track lyrics + show */
 void lyrics_poll(lv_timer_t *t);            /* apply a finished fetch (main thread) */
+const char *lyrics_live_line(void);         /* the local/fetched timed line sung now; "" when none (never NULL) */
+int  lyrics_live_timed(void);               /* 1 when the current track has timed lyrics loaded for the live line */
+unsigned lyrics_live_gen(void);             /* changes when the live line's track or timed-ness changes */
 void home_set_now_playing(const char *title, const char *artist, lv_color_t accent, bool playing);
 void home_set_receiver(const char *title, const char *artist, lv_color_t accent, bool playing);   /* the receiver owns the capsule */
 void home_release_receiver(void);   /* ... until this hands it back to main.c's local pushes */

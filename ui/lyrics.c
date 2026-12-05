@@ -9,6 +9,7 @@
 #include "musicdb.h"
 #include "config.h"
 #include "lrc.h"
+#include "lyrline.h"
 #define JSMN_HEADER
 #include "jsmn.h"
 #include <stdio.h>
@@ -497,8 +498,76 @@ static void lyrics_commit_title(const track_state_t *st)
     if(g_q_title[0] && cfg_get_int("online_lyrics", 1)) start_fetch();
 }
 
+/* The live lyric line (Now Playing): on every track change, a short-lived thread reads only LOCAL lyrics (sibling
+ * .lrc, then the file's own tags) into its own buffer; lyrics_poll hands a current result to lyrline. Its own state
+ * only: it never touches g_linflight / g_lbuf / g_req, so it can neither delay nor cancel the lyrics page. A newer
+ * track supersedes an older load by generation. Online lyrics stay the page's (a timed page result feeds lyrline). */
+typedef struct { unsigned gen; char path[TRACK_PATH_MAX]; } bg_job_t;
+static pthread_mutex_t g_bg_mu = PTHREAD_MUTEX_INITIALIZER;
+static char g_bg_path[TRACK_PATH_MAX];   /* the track the live line is for (main thread only) */
+static unsigned g_bg_gen;                /* bumps per track (main thread only) */
+static unsigned g_bg_done_gen;           /* gen of the published result (guarded) */
+static char *g_bg_buf;                   /* published result, owned by whoever takes it (guarded) */
+static unsigned g_live_gen;              /* bumps when the live line's track or timed-ness changes */
+
+static void *bg_thread(void *arg)
+{
+    bg_job_t *job = arg;
+    char *buf = malloc(16384);
+    if(buf){
+        buf[0] = 0;
+        if(sd_io_begin()){
+            char lrc[TRACK_PATH_MAX + 8]; derive_lrc(job->path, lrc, sizeof lrc);
+            FILE *f = fopen(lrc, "r");
+            if(f){ read_lrc(f, buf, 16384); fclose(f); }
+            if(!buf[0] && (f = fopen(job->path, "rb")) != NULL){
+                int synced = 0;
+                if(lyr_embedded_read(f, buf, 16384, &synced) <= 0 || !synced) buf[0] = 0;
+                fclose(f);
+            }
+            sd_io_end();
+        }
+    }
+    pthread_mutex_lock(&g_bg_mu);
+    free(g_bg_buf);                       /* an unread older result: superseded */
+    g_bg_buf = buf; g_bg_done_gen = job->gen;
+    pthread_mutex_unlock(&g_bg_mu);
+    free(job);
+    return NULL;
+}
+
+static void live_poll(void)
+{
+    track_state_t st; ly_state(&st);
+    if(st.path[0] && strcmp(st.path, g_bg_path)){
+        snprintf(g_bg_path, sizeof g_bg_path, "%s", st.path);
+        g_bg_gen++; lyrline_clear(); g_live_gen++;
+        bg_job_t *job = malloc(sizeof *job);
+        if(job){
+            job->gen = g_bg_gen; snprintf(job->path, sizeof job->path, "%s", st.path);
+            pthread_t th;
+            if(pthread_create(&th, NULL, bg_thread, job) == 0) pthread_detach(th); else free(job);
+        }
+    }
+    char *buf = NULL; unsigned gen = 0;
+    pthread_mutex_lock(&g_bg_mu);
+    if(g_bg_buf){ buf = g_bg_buf; gen = g_bg_done_gen; g_bg_buf = NULL; }
+    pthread_mutex_unlock(&g_bg_mu);
+    if(!buf) return;
+    if(gen == g_bg_gen){
+        int timed = lyrline_load(buf);
+        g_live_gen++;
+        { const char *b = strrchr(g_bg_path, '/'); fprintf(stderr, "lyrics bg gen=%u timed=%d %s\n", gen, timed, b ? b + 1 : g_bg_path); } fflush(stderr);
+    }
+    free(buf);
+}
+const char *lyrics_live_line(void){ return lyrline_timed() ? lyrline_at(lyrics_position()) : ""; }
+int lyrics_live_timed(void){ return lyrline_timed(); }
+unsigned lyrics_live_gen(void){ return g_live_gen; }
+
 void lyrics_poll(lv_timer_t *t)
 {
+    live_poll();
     (void)t;
     /* If the track changed while the lyrics screen is open, reload for the new track
      * (g_path is the track we last fetched for). lyrics_open() re-resolves the live
@@ -527,7 +596,11 @@ void lyrics_poll(lv_timer_t *t)
         g_local_done = 1; g_local_found = phase == 2;
         /* result is for the current track; g_lbuf is visible (published under the lock)
          * and no worker is running, so reading it here is race-free. */
-        if(g_lkind == 2){ if(show_timed(g_lbuf) && on) lyrics_follow(); }
+        if(g_lkind == 2){
+            if(show_timed(g_lbuf) && on) lyrics_follow();
+            /* the page's result for the live line's own track (local or online) feeds it too */
+            if(!strcmp(g_path, g_bg_path) && lyrline_load(g_lbuf)) g_live_gen++;
+        }
         else show_text(g_lbuf, g_lkind == 0);
     } else if(on && (g_q_title[0] || (g_title_pending && g_path[0]))){
         /* finished fetch was for a superseded track - fetch the current one
