@@ -616,6 +616,7 @@ static void set_progress_changed(int32_t value)
     }
 }
 int ui_np_progress(void){ return shown_progress; }
+long ui_np_span_ms(void){ return g_seek_hi > g_seek_lo ? g_seek_hi - g_seek_lo : 0; }   /* the ring's window: a book's chapter, else the track */
 
 static void style_text(lv_obj_t *obj, const lv_font_t *font, lv_color_t color)
 {

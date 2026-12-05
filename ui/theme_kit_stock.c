@@ -15,6 +15,7 @@
 #include "system.h"
 #include "custom_saver_apply.h"
 #include "argb_resample.h"
+#include "np_time.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -295,7 +296,8 @@ static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv
  * the cover turns with the finger and a small pill shows the target and the length ("1:18/4:04 »"). */
 #define NP_SPIN_MS_PER_REV 24000
 #define NP_CONTROLS_MS     5000
-static lv_obj_t *g_np_root, *g_np_cover_img, *g_np_ctrl, *g_np_dim, *g_np_elapsed, *g_np_remain, *g_np_pill, *g_np_pill_lbl;
+static lv_obj_t *g_np_root, *g_np_cover_img, *g_np_ctrl, *g_np_dim, *g_np_elapsed, *g_np_remain, *g_np_pill, *g_np_pill_lbl,
+                *g_np_ring, *g_np_time;
 static int32_t g_np_turn;            /* the live finger turn added to the spin (tenths of a degree) */
 static int32_t g_np_ref; static int g_np_fwd = 1;   /* the pill arrow: last settled turn and its direction */
 /* The play key's tap: the spin follows it at once. diskOS learns a pause only when the position stops moving
@@ -314,7 +316,19 @@ static void np_show(lv_obj_t *o, int on){
     if(on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 /* what is on screen follows two inputs: controls wanted, and a turn in progress (which shows the time instead) */
+/* the time line under the keys: elapsed (ui.c keeps it current) and the length of the ring's window */
+static void np_time_refresh(void){
+    if(!g_np_time || !g_np_elapsed) return;
+    char t[40];
+    np_time_text(t, sizeof t, lv_label_get_text(g_np_elapsed), ui_np_span_ms());
+    if(strcmp(lv_label_get_text(g_np_time), t)) lv_label_set_text(g_np_time, t);
+}
 static void np_layout(void){
+    int on = g_np_shown && !g_np_scrub;
+    /* the progress ring shows with the controls; it is faded, never hidden, as ui.c's seek reads its place */
+    if(g_np_ring && lv_obj_get_style_opa(g_np_ring, 0) != (on ? LV_OPA_COVER : LV_OPA_TRANSP))
+        lv_obj_set_style_opa(g_np_ring, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    if(on) np_time_refresh();
     np_show(g_np_ctrl, g_np_shown && !g_np_scrub);
     np_show(g_np_dim, g_np_shown && !g_np_scrub);   /* turning shows the bare cover, as stock */
     np_show(g_np_pill, g_np_scrub);
@@ -358,6 +372,7 @@ static void np_tick(lv_timer_t *t){
         g_np_turn = 0;
     }
     if(g_np_shown && !scrub && lv_display_get_inactive_time(NULL) > NP_CONTROLS_MS){ g_np_shown = 0; np_layout(); }
+    if(g_np_shown && !scrub) np_time_refresh();
 
     int playing = ui_is_playing();
     if(g_np_pp_tick){
@@ -385,8 +400,8 @@ static void round_key(lv_obj_t *k, int d){
     lv_obj_set_size(k, d, d);
     lv_obj_set_style_radius(k, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(k, TC(ON_ACCENT), 0);
-    lv_obj_set_style_bg_opa(k, LV_OPA_30, 0);
-    lv_obj_set_style_bg_opa(k, LV_OPA_50, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(k, LV_OPA_20, 0);
+    lv_obj_set_style_bg_opa(k, LV_OPA_40, LV_STATE_PRESSED);
     lv_obj_set_style_border_width(k, 0, 0);
     lv_obj_set_style_shadow_width(k, 0, 0);
     lv_obj_set_ext_click_area(k, 4);
@@ -395,7 +410,7 @@ static void stock_np(const np_parts_t *p){
     ui_np_backdrop_enabled(0);
     ui_np_seek_jog(1);
     g_np_root = p->root; g_np_cover_img = p->cover_img;
-    g_np_elapsed = p->elapsed; g_np_remain = p->remain;
+    g_np_elapsed = p->elapsed; g_np_remain = p->remain; g_np_ring = p->ring;
     lv_obj_set_style_bg_color(p->root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
 
@@ -412,11 +427,25 @@ static void stock_np(const np_parts_t *p){
     lv_obj_remove_style_all(g_np_dim);
     lv_obj_set_size(g_np_dim, 360, 360);
     lv_obj_set_style_bg_color(g_np_dim, TC(SCRIM), 0);
-    lv_obj_set_style_bg_opa(g_np_dim, LV_OPA_50, 0);
+    lv_obj_set_style_bg_opa(g_np_dim, LV_OPA_60, 0);
+    /* darker towards the round edge: a wide circular border over the dim (radial gradients are off in lv_conf) */
+    lv_obj_set_style_radius(g_np_dim, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_color(g_np_dim, TC(SCRIM), 0);
+    lv_obj_set_style_border_width(g_np_dim, 44, 0);
+    lv_obj_set_style_border_opa(g_np_dim, LV_OPA_50, 0);
     lv_obj_clear_flag(g_np_dim, LV_OBJ_FLAG_CLICKABLE);   /* a tap goes through to the cover */
     kit_keep(g_np_dim);
 
-    /* the ring stays as an invisible part (ui.c draws progress into it); seeking is the jog */
+    /* the ring is display only (seeking is the jog): a thin white horseshoe shown with the controls. Its colours are
+     * state styles, which outrank the album accent ui.c paints on every track. */
+    lv_obj_set_style_arc_width(p->ring, 5, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(p->ring, 5, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(p->ring, TC(ON_ACCENT), LV_PART_MAIN | LV_STATE_USER_3);
+    lv_obj_set_style_arc_opa(p->ring, LV_OPA_20, LV_PART_MAIN | LV_STATE_USER_3);
+    lv_obj_set_style_arc_color(p->ring, TC(ON_ACCENT), LV_PART_INDICATOR | LV_STATE_USER_3);
+    lv_obj_set_style_arc_opa(p->ring, LV_OPA_COVER, LV_PART_INDICATOR | LV_STATE_USER_3);
+    lv_obj_set_style_bg_opa(p->ring, LV_OPA_TRANSP, LV_PART_KNOB | LV_STATE_USER_3);
+    lv_obj_add_state(p->ring, LV_STATE_USER_3);
     lv_obj_set_style_opa(p->ring, LV_OPA_TRANSP, 0);
 
     /* every control lives in one layer the tap shows and hides */
@@ -431,43 +460,45 @@ static void stock_np(const np_parts_t *p){
                           p->dots[0], p->dots[1] };
     for(unsigned i = 0; i < sizeof layer / sizeof layer[0]; i++) if(layer[i]) lv_obj_set_parent(layer[i], g_np_ctrl);
 
-    /* scrolling title and the artist, centred near the top */
-    lv_obj_set_width(p->title, 280);
+    /* scrolling title and the artist, centred near the top, narrow enough for the round edge (the face has one
+     * weight, so the title stands out by size) */
+    lv_obj_set_width(p->title, 250);
     lv_label_set_long_mode(p->title, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_text_font(p->title, TF(UI_24), 0);
+    lv_obj_set_style_text_font(p->title, TF(UI_28), 0);
     lv_obj_set_style_text_color(p->title, TC(ON_ACCENT), 0);
     lv_obj_set_style_text_align(p->title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(p->title, LV_ALIGN_TOP_MID, 0, 56);
-    lv_obj_set_width(p->artist, 240);
+    lv_obj_align(p->title, LV_ALIGN_TOP_MID, 0, 52);
+    lv_obj_set_width(p->artist, 220);
     lv_obj_set_style_text_font(p->artist, TF(UI_16), 0);
-    lv_obj_set_style_text_color(p->artist, TC(ON_ACCENT), 0);
+    lv_obj_set_style_text_color(p->artist, TC(TEXT_SECONDARY), 0);
     lv_obj_set_style_text_align(p->artist, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(p->artist, LV_ALIGN_TOP_MID, 0, 92);
+    lv_obj_align(p->artist, LV_ALIGN_TOP_MID, 0, 94);
     lv_obj_add_flag(p->album, LV_OBJ_FLAG_HIDDEN);
     if(p->pos) lv_obj_add_flag(p->pos, LV_OBJ_FLAG_HIDDEN);
 
-    /* |<  (II)  >|: white glyphs either side of a large maroon disc */
+    /* |<  (II)  >|: large white glyphs either side of a white disc */
     lv_obj_t *side[2] = { p->prev, p->next };
     for(int i = 0; i < 2; i++){
-        lv_obj_set_style_text_font(side[i], TF(UI_32), 0);
+        lv_obj_set_style_text_font(side[i], TF(UI_36), 0);
         lv_obj_set_style_text_color(side[i], TC(ON_ACCENT), 0);
         lv_obj_set_style_bg_opa(side[i], LV_OPA_TRANSP, 0);
-        lv_obj_align(side[i], LV_ALIGN_TOP_MID, i ? 116 : -116, 160);
-        lv_obj_set_ext_click_area(side[i], 12);
+        lv_obj_align(side[i], LV_ALIGN_TOP_MID, i ? 112 : -112, 158);
+        lv_obj_set_ext_click_area(side[i], 16);
     }
-    lv_obj_set_size(p->pp, 92, 92);
+    lv_obj_set_size(p->pp, 80, 80);
     lv_obj_add_event_cb(p->pp, np_pp_tap, LV_EVENT_CLICKED, NULL);   /* the spin answers the tap at once */
     lv_obj_set_style_radius(p->pp, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(p->pp, TC(DECOR_2), 0);
+    lv_obj_set_style_bg_color(p->pp, TC(ON_ACCENT), 0);
     lv_obj_set_style_bg_opa(p->pp, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(p->pp, TF(UI_36), 0);
-    /* white glyph: diskOS recolours the play key with the album accent on every track, so the white is held by a
-     * state style, which outranks the default-state colour whatever order they are set in */
-    lv_obj_set_style_text_color(p->pp, TC(ON_ACCENT), LV_STATE_USER_3);
+    /* dark glyph on the white disc: diskOS recolours the play key with the album accent on every track, so both are
+     * held by state styles, which outrank the default-state colours whatever order they are set in */
+    lv_obj_set_style_bg_color(p->pp, TC(ON_ACCENT), LV_STATE_USER_3);
+    lv_obj_set_style_text_color(p->pp, TC(CANVAS), LV_STATE_USER_3);
     lv_obj_add_state(p->pp, LV_STATE_USER_3);
     lv_obj_set_style_text_align(p->pp, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_pad_top(p->pp, 26, 0);
-    lv_obj_align(p->pp, LV_ALIGN_TOP_MID, 0, 134);
+    lv_obj_set_style_pad_top(p->pp, 20, 0);
+    lv_obj_align(p->pp, LV_ALIGN_TOP_MID, 0, 140);
 
     /* stock's jog pill: the target and the length, a little below the centre (the times stay hidden) */
     g_np_pill = lv_obj_create(p->root);
@@ -489,10 +520,28 @@ static void stock_np(const np_parts_t *p){
     lv_obj_add_flag(p->sep, LV_OBJ_FLAG_HIDDEN);
 
     /* the row of round keys: play order, heart (the moon takes its slot for books), Up Next (the Beam key, re-aimed) */
-    round_key(p->mode, 60); lv_obj_align(p->mode, LV_ALIGN_TOP_MID, -86, 258);
-    round_key(p->fav, 60); lv_obj_align(p->fav, LV_ALIGN_TOP_MID, 0, 258);
-    round_key(p->sleep, 60); lv_obj_align(p->sleep, LV_ALIGN_TOP_MID, 0, 258);
-    round_key(p->beam, 60); lv_obj_align(p->beam, LV_ALIGN_TOP_MID, 86, 258);
+    round_key(p->mode, 52); lv_obj_align(p->mode, LV_ALIGN_TOP_MID, -72, 246);
+    round_key(p->fav, 52); lv_obj_align(p->fav, LV_ALIGN_TOP_MID, 0, 246);
+    round_key(p->sleep, 52); lv_obj_align(p->sleep, LV_ALIGN_TOP_MID, 0, 246);
+    round_key(p->beam, 52); lv_obj_align(p->beam, LV_ALIGN_TOP_MID, 72, 246);
+    /* the play-order key is white in every mode (its shape tells the mode), held like the play key's glyph */
+    if(p->mode_icon){
+        lv_obj_set_style_text_color(p->mode_icon, TC(ON_ACCENT), LV_STATE_USER_3);
+        lv_obj_add_state(p->mode_icon, LV_STATE_USER_3);
+    }
+    /* Repeat One / Single's "1": a small white badge with a dark figure at the key's top right, readable now
+     * that the icon under it is white too */
+    if(p->mode_one){
+        lv_obj_set_size(p->mode_one, 16, 16);
+        lv_obj_set_style_radius(p->mode_one, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(p->mode_one, TC(ON_ACCENT), 0);
+        lv_obj_set_style_bg_opa(p->mode_one, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_font(p->mode_one, TF(UI_12), 0);
+        lv_obj_set_style_text_color(p->mode_one, TC(CANVAS), 0);
+        lv_obj_set_style_text_align(p->mode_one, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_pad_top(p->mode_one, 0, 0);
+        lv_obj_align(p->mode_one, LV_ALIGN_TOP_RIGHT, -2, 2);
+    }
     lv_obj_t *icons[] = { p->mode_icon, p->fav_icon, p->sleep_icon };
     for(unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++) if(icons[i]) lv_obj_center(icons[i]);
     lv_obj_t *beam_glyph = lv_obj_get_child(p->beam, 0);
@@ -502,6 +551,14 @@ static void stock_np(const np_parts_t *p){
         lv_obj_set_style_text_color(beam_glyph, TC(ON_ACCENT), 0);
         lv_obj_center(beam_glyph);
     }
+
+    /* the time, in the ring's gap under the keys */
+    g_np_time = lv_label_create(g_np_ctrl);
+    lv_label_set_text(g_np_time, "");
+    lv_obj_set_style_text_font(g_np_time, TF(UI_14), 0);
+    lv_obj_set_style_text_color(g_np_time, TC(TEXT_SECONDARY), 0);
+    lv_obj_align(g_np_time, LV_ALIGN_TOP_MID, 0, 306);
+    kit_keep(g_np_time);
 
     /* small page dots at the bottom edge, as on stock */
     for(int i = 0; i < 2; i++) if(p->dots[i]){
