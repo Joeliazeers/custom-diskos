@@ -356,6 +356,8 @@ void ui_np_fsart_close(void);
 int  ui_np_fsart_active(void);   /* 1 while the full-screen art is up (suppress NP seek/nav) */
 const char *ui_current_cover_src(void);
 const void *ui_current_cover_dsc(void);   /* rotatable cover for vinyl saver */
+unsigned ui_cover_gen(void);              /* changes whenever the current cover (or its absence) changes */
+int  ui_cover_copy(uint8_t *out148);      /* copy the 148x148 BGRA cover; -1 when there is none */
 void saver_vinyl_spin(int want);          /* drive saver vinyl spin (from main loop) */
 const char *ui_current_thumb_src(void);
 void ui_set_np_style(int vinyl);   /* 0 = cover (rounded square), 1 = vinyl (disc) */

@@ -113,6 +113,8 @@ static char last_seed_b[160];
 static char cover_src[48];
 static int  cover_valid;     /* 1 when cover_src points at a freshly decoded cover */
 static int  coverdsc_valid;  /* 1 only when g_coverdsc holds THIS track's RAM decode (else stale) */
+static unsigned g_cover_gen;  /* bumps on every coverdsc_valid write: a theme keys per-cover work on it */
+static void cover_dsc_set(int v){ coverdsc_valid = v; g_cover_gen++; }
 static char thumb_src[48]; /* tiny 42px thumb for the Home pill */
 static int  thumb_valid;
 static char backdrop_src[48]; /* full-screen blurred backdrop */
@@ -1760,7 +1762,7 @@ void ui_np_wake(void){ np_sharp_demand(); }
 static void clear_art_state(void)
 {
     cover_valid = thumb_valid = backdrop_valid = 0;
-    coverdsc_valid = 0;
+    cover_dsc_set(0);
     last_art_key[0] = '\0';
     if(backdrop) lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
     if(cover_note) lv_label_set_text(cover_note, LV_SYMBOL_AUDIO);  /* no-art / failed decode = music note */
@@ -1955,7 +1957,7 @@ static void apply_art(const art_req_t *job)
     snprintf(cover_src,    sizeof cover_src,    "A:/tmp/cover%d.bmp",    job->idx);
     snprintf(thumb_src,    sizeof thumb_src,    "A:/tmp/thumb%d.bmp",    job->idx);
     snprintf(backdrop_src, sizeof backdrop_src, "A:/tmp/backdrop%d.bmp", job->idx);
-    coverdsc_valid = (load_cover_dsc(job->out) == 0);
+    cover_dsc_set(load_cover_dsc(job->out) == 0);
     g_art_displayed_dsc_valid = coverdsc_valid;   /* track whether g_coverdsc is THIS track's */
     cover_valid = thumb_valid = backdrop_valid = 1;
     g_np_small_valid = 1; g_np_cover_loading = 0;
@@ -2477,7 +2479,7 @@ static void update_cover_for_path(const track_state_t *st)
     /* Already verified equal: retain every descriptor and its pixels. */
     if(equal) {
         cover_valid = thumb_valid = backdrop_valid = 1;
-        coverdsc_valid = g_art_displayed_dsc_valid;
+        cover_dsc_set(g_art_displayed_dsc_valid);
         if(backdrop && g_np_backdrop_on) lv_obj_remove_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
         g_art_applied = 1;
         g_art_displayed = resolved;
@@ -2505,7 +2507,7 @@ static void update_cover_for_path(const track_state_t *st)
     if(cover_note) lv_label_set_text(cover_note, LV_SYMBOL_REFRESH);
     g_np_small_valid = 0; g_np_cover_loading = 1;
     ui_np_cover_changed();
-    coverdsc_valid = 0;
+    cover_dsc_set(0);
     cover_valid = thumb_valid = backdrop_valid = 0;
     if(backdrop) lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
     g_art_applied = 1; /* push hidden art even on a same-path redo/rescan */
@@ -2644,7 +2646,7 @@ void ui_art_poll(lv_timer_t *t)
             if(res.reuse){
                 /* No BMP copy, decode or descriptor rebinding for equal bytes. */
                 cover_valid = thumb_valid = backdrop_valid = 1;
-                coverdsc_valid = g_art_displayed_dsc_valid;
+                cover_dsc_set(g_art_displayed_dsc_valid);
                 g_np_small_valid = 1; g_np_cover_loading = 0;
                 g_art_displayed = res.resolution;
                 copy_cstr(g_art_displayed_track, sizeof g_art_displayed_track, res.track);
@@ -2865,6 +2867,13 @@ const char *ui_current_cover_src(void)
 const void *ui_current_cover_dsc(void)
 {
     return coverdsc_valid ? (const void *)&g_coverdsc : NULL;   /* NULL if RAM decode failed (no stale art) */
+}
+unsigned ui_cover_gen(void){ return g_cover_gen; }
+/* A copy of the current 148 px BGRA cover for work off the UI thread (the buffer is rewritten on the next track). */
+int ui_cover_copy(uint8_t *out148){
+    if(!coverdsc_valid || !out148) return -1;
+    memcpy(out148, g_coverbuf, sizeof g_coverbuf);
+    return 0;
 }
 
 /* Native-size 42px thumb path for the Home pill, or NULL when no art. */
@@ -3341,7 +3350,7 @@ void ui_create(lv_obj_t *root)
     last_seed_b[0] = '\0';
     cover_src[0] = '\0';
     cover_valid = 0;
-    coverdsc_valid = 0;
+    cover_dsc_set(0);
     thumb_src[0] = '\0';
     thumb_valid = 0;
     backdrop_valid = 0;

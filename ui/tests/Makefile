@@ -24,8 +24,11 @@ np_time_test: ../np_time.c np_time_test.c ../np_time.h
 volcap_test: ../volcap.c volcap_test.c ../volcap.h
 	$(CC) $(CFLAGS) -I.. ../volcap.c volcap_test.c -o $@
 
+cover_backdrop_test: ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c ../cover_backdrop.h
+	$(CC) $(CFLAGS) -I.. ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c -o $@
+
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test volcap_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -35,6 +38,8 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test
 	./np_time_test
 	@echo "--- volcap ---"
 	./volcap_test
+	@echo "--- cover_backdrop ---"
+	./cover_backdrop_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test volcap_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test volcap_test
