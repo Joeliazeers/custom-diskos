@@ -14,6 +14,7 @@
 #include "folderbrowser.h"
 #include "system.h"
 #include "custom_saver_apply.h"
+#include "argb_resample.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,24 +61,8 @@ static const lv_image_dsc_t *stock_img_small(int i){
     int sw = big->header.w, sh = big->header.h;
     int dw = (sw * CAR_REST_SCALE + 128) / 256, dh = (sh * CAR_REST_SCALE + 128) / 256;
     if(dw < 1 || dh < 1) return big;
-    uint8_t *out = malloc((size_t)dw * dh * 4);
+    uint8_t *out = argb_resample(big->data, sw, sh, (int)big->header.stride, dw, dh);
     if(!out) return big;
-    const uint8_t *src = big->data;
-    for(int y = 0; y < dh; y++){
-        int y0 = y * sh / dh, y1 = (y + 1) * sh / dh; if(y1 <= y0) y1 = y0 + 1;
-        for(int x = 0; x < dw; x++){
-            int x0 = x * sw / dw, x1 = (x + 1) * sw / dw; if(x1 <= x0) x1 = x0 + 1;
-            uint32_t b = 0, g = 0, r = 0, a = 0, n = 0;
-            for(int yy = y0; yy < y1; yy++) for(int xx = x0; xx < x1; xx++){
-                const uint8_t *q = src + (size_t)yy * big->header.stride + (size_t)xx * 4;
-                b += (uint32_t)q[0] * q[3]; g += (uint32_t)q[1] * q[3]; r += (uint32_t)q[2] * q[3]; a += q[3]; n++;
-            }
-            uint8_t *o = out + ((size_t)y * dw + x) * 4;
-            o[3] = (uint8_t)(a / n);
-            if(a){ o[0] = (uint8_t)(b / a); o[1] = (uint8_t)(g / a); o[2] = (uint8_t)(r / a); }
-            else o[0] = o[1] = o[2] = 0;
-        }
-    }
     lv_image_dsc_t *d = &g_img[i].small;
     d->header.magic = LV_IMAGE_HEADER_MAGIC;
     d->header.cf = LV_COLOR_FORMAT_ARGB8888;

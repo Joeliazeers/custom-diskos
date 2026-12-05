@@ -15,11 +15,16 @@ config_test: ../config.c config_test.c ../config.h
 playstate_test: ../playstate.c playstate_test.c ../playstate.h
 	$(CC) $(CFLAGS) -I.. ../playstate.c playstate_test.c -o $@
 
+argb_resample_test: ../argb_resample.c argb_resample_test.c ../argb_resample.h
+	$(CC) $(CFLAGS) -I.. ../argb_resample.c argb_resample_test.c -o $@
+
 .PHONY: run clean
-run: config_test playstate_test
+run: config_test playstate_test argb_resample_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
+	@echo "--- argb_resample ---"
+	./argb_resample_test
 
 clean:
-	rm -f config_test playstate_test
+	rm -f config_test playstate_test argb_resample_test
