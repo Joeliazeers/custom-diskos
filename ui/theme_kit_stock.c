@@ -587,7 +587,7 @@ static void stock_cover_state(lv_obj_t *cover, lv_obj_t *note, int show, int loa
 
 const theme_kit_t theme_kit_stock = {
     .id = "stock",
-    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1,
+    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1,
     .header = stock_header,
     .style = stock_style,
     .home = stock_home,

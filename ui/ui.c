@@ -1292,7 +1292,7 @@ static void mode_click_cb(lv_event_t *e)
         mode_refresh(wm);
         static const char *const MODE_NAMES[WORKMODE_COUNT] =
             { "Sequential", "Shuffle", "Repeat One", "Repeat All", "Single" };
-        if(wm >= 0 && wm < WORKMODE_COUNT) ui_toast(MODE_NAMES[wm]);
+        if(wm >= 0 && wm < WORKMODE_COUNT && !theme_kit()->mode_quiet) ui_toast(MODE_NAMES[wm]);
     }
 }
 
