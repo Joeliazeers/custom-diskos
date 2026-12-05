@@ -33,8 +33,11 @@ lyrline_test: ../lyrline.c lyrline_test.c ../lyrline.h ../lrc.h
 genbox_test: ../genbox.c genbox_test.c ../genbox.h
 	$(CC) $(CFLAGS) -I.. ../genbox.c genbox_test.c -o $@
 
+plmatch_test: ../plmatch.c plmatch_test.c ../plmatch.h
+	$(CC) $(CFLAGS) -I.. ../plmatch.c plmatch_test.c -o $@
+
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -50,6 +53,8 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test cove
 	./lyrline_test
 	@echo "--- genbox ---"
 	./genbox_test
+	@echo "--- plmatch ---"
+	./plmatch_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test volcap_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test volcap_test

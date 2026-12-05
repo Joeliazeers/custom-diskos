@@ -5,11 +5,15 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "musicdb.h"
+#include "plmatch.h"
+#include "i18n.h"
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #define MAX_RESULTS 80
+#define MAX_PL_RESULTS 20   /* playlists shown above the songs */
 
 static lv_obj_t *g_back;      /* back chevron, anchored across query states */
 static lv_obj_t *g_bar;       /* the tappable search field */
@@ -59,11 +63,79 @@ static void result_cb(lv_event_t *e){
 }
 static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_back(); }
 
+/* Playlists whose name matches, above the songs. The names and ids live until the next rebuild: a row's tap reads
+ * them by index. */
+static char (*g_pl_names)[MDB_STR];
+static long *g_pl_ids;
+static int *g_pl_counts, g_pl_cap;
+static void pl_result_cb(lv_event_t *e){
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int i = (int)(uintptr_t)lv_event_get_user_data(e);
+    if(i >= 0 && i < g_pl_cap && g_pl_names) plview_open(g_pl_ids[i], g_pl_names[i]);   /* open it, as Library does */
+}
+/* the matching playlists' indices into g_pl_*; 0 when none (or the list can't be read) */
+static int pl_find(const char *q, int *out, int cap){
+    int num = mdb_playlist_num();
+    if(num <= 0) return 0;
+    if(num > g_pl_cap && (size_t)num <= ((size_t)-1) / MDB_STR){
+        char (*nn)[MDB_STR] = realloc(g_pl_names, (size_t)num * MDB_STR);
+        if(nn) g_pl_names = nn;
+        long *ni = realloc(g_pl_ids, (size_t)num * sizeof(long));
+        if(ni) g_pl_ids = ni;
+        int *nc = realloc(g_pl_counts, (size_t)num * sizeof(int));
+        if(nc) g_pl_counts = nc;
+        if(nn && ni && nc) g_pl_cap = num;
+    }
+    if(g_pl_cap <= 0) return 0;
+    int n = mdb_playlists_counted(g_pl_names, g_pl_ids, g_pl_counts, g_pl_cap);
+    if(n <= 0) return 0;
+    const char **names = malloc((size_t)n * sizeof *names);
+    if(!names) return 0;
+    for(int i = 0; i < n; i++) names[i] = g_pl_names[i];
+    int k = plmatch(names, n, q, out, cap);
+    free(names);
+    return k;
+}
+static lv_obj_t *result_row(const char *title, const char *sub){
+    lv_obj_t *row = lv_obj_create(g_results);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, 268, 46);
+    lv_obj_set_style_radius(row, 8, 0);
+    lv_obj_set_style_bg_color(row, TC(LIST_PRESSED), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(row, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *t = indic_label_create(row);
+    lv_label_set_text(t, title);
+    lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(t, 12, 5); lv_obj_set_size(t, 244, 19);
+    lv_obj_set_style_text_font(t, TF(USER_16), 0);   /* CJK titles via Source Han Sans fallback */
+    lv_obj_set_style_text_color(t, TC(TEXT_PRIMARY), 0);
+    lv_obj_t *a = indic_label_create(row);
+    lv_label_set_text(a, sub);
+    lv_label_set_long_mode(a, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(a, 12, 25); lv_obj_set_size(a, 244, 16);
+    lv_obj_set_style_text_font(a, TF(USER_14), 0);
+    lv_obj_set_style_text_color(a, TC(TEXT_SECONDARY), 0);
+    indic_row_fit(row, t, a);
+    return row;
+}
+
 static void rebuild(const char *q){
     lv_obj_clean(g_results);
     static const mdb_song_t *buf[MAX_RESULTS + 1];   /* +1 to detect "more than 80" vs "exactly 80" */
     int n = (q && q[0]) ? mdb_search(q, buf, MAX_RESULTS + 1) : 0;
     int shown = n > MAX_RESULTS ? MAX_RESULTS : n;
+    int pl[MAX_PL_RESULTS];
+    int npl = (q && q[0]) ? pl_find(q, pl, MAX_PL_RESULTS) : 0;
+    for(int i = 0; i < npl; i++){
+        char sub[48];
+        int c = g_pl_counts[pl[i]];
+        snprintf(sub, sizeof sub, c == 1 ? "%s \xC2\xB7 %d track" : "%s \xC2\xB7 %d tracks", tr("Playlist"), c);
+        lv_obj_t *row = result_row(g_pl_names[pl[i]][0] ? g_pl_names[pl[i]] : "Untitled", sub);
+        ui_on(row, pl_result_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)pl[i], "search.playlist", UI_CORE);
+    }
+    if(n<=0 && npl > 0) return;   /* playlists only */
     if(n<=0){
         lv_obj_t *l = indic_label_create(g_results);
         lv_label_set_text(l, (q && q[0]) ? "No results" : "Tap the bar to search");
@@ -74,28 +146,8 @@ static void rebuild(const char *q){
     }
     for(int i=0;i<shown;i++){
         const mdb_song_t *s = buf[i];
-        lv_obj_t *row = lv_obj_create(g_results);
-        lv_obj_remove_style_all(row);
-        lv_obj_set_size(row, 268, 46);
-        lv_obj_set_style_radius(row, 8, 0);
-        lv_obj_set_style_bg_color(row, TC(LIST_PRESSED), LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(row, LV_OPA_70, LV_STATE_PRESSED);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *row = result_row(s->title[0]?s->title:"Untitled", s->artist);
         ui_on(row, result_cb, LV_EVENT_CLICKED, (void*)(uintptr_t)s->id, "search.result", UI_CORE);
-        lv_obj_t *t = indic_label_create(row);
-        lv_label_set_text(t, s->title[0]?s->title:"Untitled");
-        lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
-        lv_obj_set_pos(t, 12, 5); lv_obj_set_size(t, 244, 19);
-        lv_obj_set_style_text_font(t, TF(USER_16), 0);   /* CJK titles via Source Han Sans fallback */
-        lv_obj_set_style_text_color(t, TC(TEXT_PRIMARY), 0);
-        lv_obj_t *a = indic_label_create(row);
-        lv_label_set_text(a, s->artist);
-        lv_label_set_long_mode(a, LV_LABEL_LONG_DOT);
-        lv_obj_set_pos(a, 12, 25); lv_obj_set_size(a, 244, 16);
-        lv_obj_set_style_text_font(a, TF(USER_14), 0);
-        lv_obj_set_style_text_color(a, TC(TEXT_SECONDARY), 0);
-        indic_row_fit(row, t, a);
     }
     if(n > MAX_RESULTS){    /* genuinely truncated - tell the user to narrow down */
         lv_obj_t *f = indic_label_create(g_results);
@@ -181,7 +233,7 @@ void search_create(lv_obj_t *root){
 
     /* sub-hint under the centred field (empty state only) */
     g_hint = indic_label_create(root);
-    lv_label_set_text(g_hint, "Songs, artists, albums");
+    lv_label_set_text(g_hint, "Songs, artists, albums, playlists");
     lv_obj_set_style_text_font(g_hint, TF(UI_14), 0);
     lv_obj_set_style_text_color(g_hint, TC(TEXT_DISABLED), 0);
 
