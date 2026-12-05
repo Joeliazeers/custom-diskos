@@ -24,7 +24,8 @@ lv_obj_t *kit_edge_header(lv_obj_t *root, const char *title, lv_event_cb_t back_
 /* ---- FiiO's pictures, from the device's own firmware ---- */
 #define STOCK_IMG_DIR "/usr/project/config/img/"
 enum { IMG_FILES, IMG_PLAYING, IMG_STREAMING, IMG_CATEGORY, IMG_SETTINGS, IMG_COUNT };
-static struct { const char *rel; lv_image_dsc_t dsc; int tried; lv_image_dsc_t small; int small_tried; } g_img[IMG_COUNT] = {
+static struct { const char *rel; lv_image_dsc_t dsc; int tried; lv_image_dsc_t small; int small_tried;
+                lv_image_dsc_t large; int large_tried; } g_img[IMG_COUNT] = {
     [IMG_FILES]     = { "apps/launcher/file_p.png" },
     [IMG_PLAYING]   = { "apps/launcher/playing_p.png" },
     [IMG_STREAMING] = { "apps/launcher/streaming_media_p.png" },
@@ -53,23 +54,33 @@ static const lv_image_dsc_t *stock_img(int i){
 /* A side item's picture, shrunk once (area average over premultiplied colour, so edges keep no dark fringe). Drawing it
  * at rest is a plain copy; LVGL resampling it on every frame is what made Home and every slide over it stutter. */
 #define CAR_REST_SCALE 136            /* 256 - 120: a neighbour's size, as car_shape() puts it */
-static const lv_image_dsc_t *stock_img_small(int i){
+/* One cached copy of picture i at scale/256 of its size (made once by argb_resample); the full picture if it can't be. */
+static const lv_image_dsc_t *stock_img_copy(int i, int scale, lv_image_dsc_t *d, int *tried){
     const lv_image_dsc_t *big = stock_img(i);
     if(!big) return NULL;
-    if(g_img[i].small_tried) return g_img[i].small.data ? &g_img[i].small : big;
-    g_img[i].small_tried = 1;
+    if(*tried) return d->data ? d : big;
+    *tried = 1;
     int sw = big->header.w, sh = big->header.h;
-    int dw = (sw * CAR_REST_SCALE + 128) / 256, dh = (sh * CAR_REST_SCALE + 128) / 256;
+    int dw = (sw * scale + 128) / 256, dh = (sh * scale + 128) / 256;
     if(dw < 1 || dh < 1) return big;
     uint8_t *out = argb_resample(big->data, sw, sh, (int)big->header.stride, dw, dh);
     if(!out) return big;
-    lv_image_dsc_t *d = &g_img[i].small;
     d->header.magic = LV_IMAGE_HEADER_MAGIC;
     d->header.cf = LV_COLOR_FORMAT_ARGB8888;
     d->header.w = dw; d->header.h = dh; d->header.stride = dw * 4;
     d->data_size = (uint32_t)dw * dh * 4;
     d->data = out;
     return d;
+}
+static const lv_image_dsc_t *stock_img_small(int i){
+    if(i < 0 || i >= IMG_COUNT) return NULL;
+    return stock_img_copy(i, CAR_REST_SCALE, &g_img[i].small, &g_img[i].small_tried);
+}
+/* the centre item's picture, a little larger than FiiO's (146x143 -> 168x164, inside CAR_ITEM_W) */
+#define CAR_CENTER_SCALE 294
+static const lv_image_dsc_t *stock_img_large(int i){
+    if(i < 0 || i >= IMG_COUNT) return NULL;
+    return stock_img_copy(i, CAR_CENTER_SCALE, &g_img[i].large, &g_img[i].large_tried);
 }
 
 /* ---- header and lists: a centred red title, plain rows, ">" chevrons ---- */
@@ -114,36 +125,56 @@ static void stock_style(lv_obj_t *o, kit_role_t r){
 #define CAR_ITEM_H 230
 static lv_obj_t *g_car;
 
-/* the item at the centre is full size; its neighbours shrink and drop, as on stock */
+/* the item at the centre is enlarged and captioned; its neighbours shrink and dim on the same line */
 #define CAR_MAX 8
-static lv_obj_t *g_car_btn[CAR_MAX], *g_car_pic[CAR_MAX];
-static int g_car_img[CAR_MAX], g_car_n;
+static lv_obj_t *g_car_btn[CAR_MAX], *g_car_pic[CAR_MAX], *g_car_sym[CAR_MAX], *g_car_cap[CAR_MAX], *g_car_dot[CAR_MAX];
+static int g_car_img[CAR_MAX], g_car_n, g_car_dot_on = -1;
 static int car_find(lv_obj_t *btn){ for(int i = 0; i < g_car_n; i++) if(g_car_btn[i] == btn) return i; return -1; }
-/* Each item by its distance from the centre: smaller and lower towards the sides, as on stock. Only the picture
- * shrinks; at rest the centre one is the full picture and its neighbours the pre-shrunk copy (no resampling), and
- * only while the carousel moves is a picture scaled live. */
+/* Each item by its distance from the centre: smaller and dimmer towards the sides, all on one line, and only the
+ * centre one captioned. At rest every picture is a ready copy drawn unscaled (the large one in the centre, the
+ * pre-shrunk one beside it); only while the carousel moves is the full picture scaled live. Fading uses image_opa
+ * and text_opa, never an object's opa, which would draw each item through its own layer on every frame. */
 static void car_shape(lv_obj_t *car){
     lv_area_t ca; lv_obj_get_coords(car, &ca);
-    int cx = (ca.x1 + ca.x2) / 2;
+    int cx = (ca.x1 + ca.x2) / 2, near = -1, near_d = 1 << 30;
     for(uint32_t i = 0; i < lv_obj_get_child_count(car); i++){
         lv_obj_t *it = lv_obj_get_child(car, (int32_t)i);
         lv_area_t a; lv_obj_get_coords(it, &a);
         int d = LV_ABS((a.x1 + a.x2) / 2 - cx);
-        if(d > CAR_ITEM_W) d = CAR_ITEM_W;
-        int32_t scale = 256 - d * 120 / CAR_ITEM_W;
-        int32_t dy = d * 48 / CAR_ITEM_W;
-        if(lv_obj_get_style_translate_y(it, 0) != dy) lv_obj_set_style_translate_y(it, dy, 0);
         int k = car_find(it);
-        if(k < 0 || !g_car_pic[k] || g_car_img[k] < 0) continue;      /* a symbol stand-in: left at its size */
+        if(k >= 0 && d < near_d){ near_d = d; near = k; }
+        if(d > CAR_ITEM_W) d = CAR_ITEM_W;
+        if(lv_obj_get_style_translate_y(it, 0) != 0) lv_obj_set_style_translate_y(it, 0, 0);
+        if(k < 0) continue;
+        lv_opa_t pic_opa = (lv_opa_t)(LV_OPA_COVER - d * (LV_OPA_COVER - LV_OPA_50) / CAR_ITEM_W);
+        int half = CAR_ITEM_W / 2;
+        lv_opa_t cap_opa = (lv_opa_t)(d >= half ? 0 : LV_OPA_COVER - d * LV_OPA_COVER / half);
+        if(g_car_cap[k] && lv_obj_get_style_text_opa(g_car_cap[k], 0) != cap_opa) lv_obj_set_style_text_opa(g_car_cap[k], cap_opa, 0);
+        if(g_car_sym[k]){                                                 /* a symbol stand-in: left at its size */
+            if(lv_obj_get_style_text_opa(g_car_sym[k], 0) != pic_opa) lv_obj_set_style_text_opa(g_car_sym[k], pic_opa, 0);
+            continue;
+        }
+        if(!g_car_pic[k] || g_car_img[k] < 0) continue;
+        if(lv_obj_get_style_image_opa(g_car_pic[k], 0) != pic_opa) lv_obj_set_style_image_opa(g_car_pic[k], pic_opa, 0);
+        int32_t scale = CAR_CENTER_SCALE - d * (CAR_CENTER_SCALE - CAR_REST_SCALE) / CAR_ITEM_W;
         const lv_image_dsc_t *big = stock_img(g_car_img[k]), *want;
         int32_t live;
-        if(scale >= 256){ want = big; live = 256; }
+        if(d == 0){ want = stock_img_large(g_car_img[k]); live = 256; }
         else if(scale <= CAR_REST_SCALE){ want = stock_img_small(g_car_img[k]); live = 256; }
         else { want = big; live = scale; }
         if(!big || !want) continue;
+        if(d == 0 && want == big) live = CAR_CENTER_SCALE;               /* no memory for the copy: scale the original */
         if(lv_image_get_src(g_car_pic[k]) != (const void *)want) lv_image_set_src(g_car_pic[k], want);
         if(want == big) lv_image_set_pivot(g_car_pic[k], big->header.w / 2, 0);
         if(lv_image_get_scale(g_car_pic[k]) != live) lv_image_set_scale(g_car_pic[k], live);
+        /* every picture on the centre picture's middle line: drop it by half of what it lacks in height */
+        int nh = big->header.h, py = (nh * CAR_CENTER_SCALE / 256 - nh * scale / 256) / 2;
+        if(lv_obj_get_style_translate_y(g_car_pic[k], 0) != py) lv_obj_set_style_translate_y(g_car_pic[k], py, 0);
+    }
+    if(near != g_car_dot_on){                                             /* the page dots follow the centred item */
+        for(int k = 0; k < g_car_n; k++) if(g_car_dot[k])
+            lv_obj_set_style_bg_color(g_car_dot[k], k == near ? TC(PAGE_DOT_ACTIVE) : TC(PAGE_DOT_INACTIVE), 0);
+        g_car_dot_on = near;
     }
 }
 static void car_scroll_cb(lv_event_t *e){ car_shape(lv_event_get_target(e)); }
@@ -174,18 +205,20 @@ static void car_dress(lv_obj_t *btn, int img, const char *caption, const char *f
         lv_obj_set_style_text_color(pic, TC(ACCENT_PRIMARY), 0);
     }
     lv_obj_clear_flag(pic, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 0);
+    if(d) lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 0);
+    else lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 82 - 22);   /* a symbol sits on the centre picture's middle line */
     kit_keep(pic);
     int k = car_find(btn);
     if(k < 0 && g_car_n < CAR_MAX) k = g_car_n++;
-    if(k >= 0){ g_car_btn[k] = btn; g_car_pic[k] = d ? pic : NULL; g_car_img[k] = d ? img : -1; }
+    if(k >= 0){ g_car_btn[k] = btn; g_car_pic[k] = d ? pic : NULL; g_car_sym[k] = d ? NULL : pic; g_car_img[k] = d ? img : -1; }
     lv_obj_t *cap = lv_label_create(btn);
     lv_label_set_text(cap, caption);
     lv_obj_set_style_text_font(cap, TF(UI_20), 0);
     lv_obj_set_style_text_color(cap, TC(TEXT_PRIMARY), 0);
     lv_obj_clear_flag(cap, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 160);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 176);   /* under the enlarged centre picture (164 px) */
     kit_keep(cap);
+    if(k >= 0) g_car_cap[k] = cap;
 }
 static void car_files_cb(lv_event_t *e){ (void)e; folderbrowser_open(); }
 static void car_screen_cb(lv_event_t *e){ screen_show((int)(intptr_t)lv_event_get_user_data(e)); }
@@ -200,7 +233,8 @@ static void stock_home(const home_parts_t *p){
     lv_obj_t *hide[] = { p->clock, p->date, p->weather, p->hint };
     for(unsigned i = 0; i < sizeof hide / sizeof hide[0]; i++) if(hide[i]) lv_obj_add_flag(hide[i], LV_OBJ_FLAG_HIDDEN);
 
-    g_car_n = 0;                                       /* a rebuilt Home registers its items again */
+    g_car_n = 0; g_car_dot_on = -1;                    /* a rebuilt Home registers its items again */
+    memset(g_car_dot, 0, sizeof g_car_dot);
     g_car = lv_obj_create(p->root);
     lv_obj_remove_style_all(g_car);
     lv_obj_set_size(g_car, 360, CAR_ITEM_H + 60);
@@ -228,6 +262,19 @@ static void stock_home(const home_parts_t *p){
     /* stock's Home has neither a play key nor Search: both stay hidden (play/pause is on Now Playing and the side key) */
     if(p->pp) lv_obj_add_flag(p->pp, LV_OBJ_FLAG_HIDDEN);
     if(p->search) lv_obj_add_flag(p->search, LV_OBJ_FLAG_HIDDEN);
+
+    /* one page dot an item, centred under the caption; car_shape() lights the centred one */
+    for(int k = 0; k < g_car_n; k++){
+        lv_obj_t *dot = g_car_dot[k] = lv_obj_create(p->root);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 6, 6);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(dot, TC(PAGE_DOT_INACTIVE), 0);
+        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_pos(dot, 180 - 3 + (k * 2 - (g_car_n - 1)) * 8, 300 - 3);   /* 16 px between centres */
+        kit_keep(dot);
+    }
 
     /* open on Now playing, like stock after a track has played */
     lv_obj_update_layout(g_car);
