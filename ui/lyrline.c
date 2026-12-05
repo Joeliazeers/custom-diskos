@@ -2,7 +2,11 @@
 /* Copyright (C) 2026 diskOS contributors */
 /* lyrline.c - see lyrline.h. Sized like lyrics.c's timed view (400 lines, 16 KB of text). */
 #include "lyrline.h"
+/* lrc.h is a header of static helpers; this file uses only the parser and the index, not the embedded-tag reader */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "lrc.h"
+#pragma GCC diagnostic pop
 
 #define LL_MAXL 400
 static lrc_line_t g_lines[LL_MAXL];
