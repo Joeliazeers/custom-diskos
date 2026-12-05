@@ -27,8 +27,11 @@ volcap_test: ../volcap.c volcap_test.c ../volcap.h
 cover_backdrop_test: ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c ../cover_backdrop.h
 	$(CC) $(CFLAGS) -I.. ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c -o $@
 
+lyrline_test: ../lyrline.c lyrline_test.c ../lyrline.h ../lrc.h
+	$(CC) $(CFLAGS) -I.. ../lyrline.c lyrline_test.c -o $@
+
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -40,6 +43,8 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test cove
 	./volcap_test
 	@echo "--- cover_backdrop ---"
 	./cover_backdrop_test
+	@echo "--- lyrline ---"
+	./lyrline_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test volcap_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test volcap_test
