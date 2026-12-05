@@ -138,11 +138,13 @@ static void skb_add(skb_t *c, skb_kind_t kind, uint8_t row, uint8_t col,
     lv_obj_set_style_text_font(k->label,TF(UI_16),0);
     lv_obj_set_style_text_color(k->label,TC(KEY_TEXT),0);
 }
+static int g_num_next;   /* kbinput_numeric_next(): the next keyboard opens on its number page */
+void kbinput_numeric_next(void){ g_num_next = 1; }
 static lv_obj_t *skb_create(lv_obj_t *parent, lv_obj_t *ta, void (*submit)(void)){
     skb_t *c=lv_malloc(sizeof *c);
     if(!c) return NULL;
     memset(c,0,sizeof *c);
-    c->ta=ta; c->submit=submit; c->mode=SKB_LOWER;
+    c->ta=ta; c->submit=submit; c->mode=g_num_next ? SKB_NUM : SKB_LOWER; g_num_next=0;
     c->kb=lv_obj_create(parent);
     lv_obj_set_size(c->kb,SKB_W,SKB_H);
     lv_obj_set_pos(c->kb,0,SKB_Y);

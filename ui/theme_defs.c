@@ -21,7 +21,7 @@ LV_FONT_DECLARE(diskos_dot_28)
 #define F(role, face, px) [THEME_FONT_##role] = { &(face), px }
 
 extern const theme_kit_t theme_kit_something, theme_kit_hifi, theme_kit_term, theme_kit_bauh, theme_kit_blue,
-                         theme_kit_stone, theme_kit_zine;
+                         theme_kit_stone, theme_kit_zine, theme_kit_stock;
 
 static const theme_def_t DEFS[] = {
     { .name = "something",
@@ -70,6 +70,10 @@ static const theme_def_t DEFS[] = {
                 F(UI_24, diskos_stone_ui_24, 24), F(HEADER, diskos_stone_ui_20, 20), F(CLOCK, diskos_stone_clk_64, 64),
                 F(SAVER_CLOCK, diskos_stone_clk_64, 64), F(DATE, diskos_stone_ui_16, 16) },
       .texture = THEME_TEX_NONE, .title_case = THEME_CASE_KEEP, .fixed_accent = 1, .kit = &theme_kit_stone },
+    /* FiiO's own V2.57 look: its Source Han Sans (from the device, no bundled face), red titles, plain rows */
+    { .name = "stock", .device_face = 1,
+      .texture = THEME_TEX_NONE, .title_case = THEME_CASE_KEEP, .fixed_accent = 1, .kit = &theme_kit_stock,
+      .plain = THEME_PLAIN_HOME | THEME_PLAIN_LIBRARY | THEME_PLAIN_NOWPLAYING },
     { .name = "zine",
       .font = { F(UI_12, diskos_zine_ui_12, 12), F(UI_14, diskos_zine_ui_14, 14), F(USER_14, diskos_zine_ui_14, 14),
                 F(UI_16, diskos_zine_ui_16, 16), F(USER_16, diskos_zine_ui_16, 16), F(UI_18, diskos_zine_ui_18, 18),

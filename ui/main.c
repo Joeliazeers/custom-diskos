@@ -2051,6 +2051,29 @@ static void play_note_sent(void){ g_play_last_gen = ipc_generation(); g_play_las
  * 1=playing while position advances, else 0). Exposed so lastfm/route logic share ONE source of
  * truth instead of re-deriving play/pause from position deltas. */
 int ui_is_playing(void){ return g_playing; }
+/* ---- touch lock (Quick Settings "Lock"): every touch is ignored except the top-edge pull-down to Quick Settings,
+ * where the Lock tile turns it off. Hardware keys stay live. RAM only: a restart unlocks. */
+static int g_ui_lock;
+static lv_obj_t *g_lock_shield;   /* invisible full-screen catcher on the top layer: widgets underneath get no touch */
+int ui_lock_active(void){ return g_ui_lock; }
+static void lock_shield_sync(void){
+    int want = g_ui_lock && screen_current() != SCR_QUICK;
+    if(want && !g_lock_shield){
+        g_lock_shield = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(g_lock_shield);
+        lv_obj_set_size(g_lock_shield, 360, 360);
+        lv_obj_set_pos(g_lock_shield, 0, 0);
+        lv_obj_add_flag(g_lock_shield, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(g_lock_shield, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_move_background(g_lock_shield);   /* toasts on the same layer stay above it; a touch here is silent */
+    }
+    if(g_lock_shield && want == lv_obj_has_flag(g_lock_shield, LV_OBJ_FLAG_HIDDEN)){
+        if(want) lv_obj_remove_flag(g_lock_shield, LV_OBJ_FLAG_HIDDEN);
+        else     lv_obj_add_flag(g_lock_shield, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+void ui_lock_set(int on){ g_ui_lock = on ? 1 : 0; lock_shield_sync(); }
+void ui_trace(const char *what){ fprintf(stderr, "TR %u %s\n", (unsigned)lv_tick_get(), what); fflush(stderr); }
 /* Slice 15a: the play state the Now Playing / Home / saver surfaces draw: the facade's while casting, else exactly g_playing. */
 int ui_view_playing(void){ const pb_snapshot *f = playback_effective(); return f->source != PB_SRC_LOCAL ? f->v.playing != 0 : g_playing; }
 /* Admission for an output-route switch (modes.c): NULL = go, else the toast reason. 0666 re-inits the output, so never
@@ -4964,6 +4987,7 @@ int main(int argc, char **argv){
     int sx=0, sy=0, lastx=0, lasty=0; uint32_t sms=0; int s_press_scr=SCR_HOME;   /* swipe tracking + the screen the press began on */
     int nav_press_ok = 0;   /* the press began where a Home swipe may apply (nav_swipe_ok at the press) */
     int edge_back = 0;      /* a left-edge press that may finish as a Back at any speed (cleared when the gesture turns into something else) */
+    int lock_touch=0;  /* this gesture started while the touch lock was on: only the Quick Settings pull-down counts */
     int cover_tap=0;   /* press landed on the NP cover -> LVGL's cover click opens full-screen art (not a seek) */
     int fsart_touch=0; /* press began while full-screen art was up -> LVGL's overlay click closes it; we only swallow */
     int sleep_touch=0; /* press began while the sleep popover was up -> swallow the whole gesture (no ring seek) */
@@ -5094,6 +5118,7 @@ int main(int argc, char **argv){
          * keeps "any forward change counts"; the paused-forward-seek bound is device-tunable. */
         int playing = local_playstate(&st);
         if(playing) ui_note_transport_sent();   /* playback observed this generation (any start, incl. hardware keys): its one-shot is moot */
+        if(playing != g_playing) ui_trace(playing ? "playing=1" : "playing=0");
         g_playing = playing;   /* publish for ui_route_bt/ui_route_analog (raw st.state is unreliable) */
         st.state = playing ? 2 : 1;
         playback_update(&st, ipc_display_title(&st), playing);   /* effective view (slice 15 moves the consumers onto it) */
@@ -5131,6 +5156,7 @@ int main(int argc, char **argv){
             int art_changed = strcmp(idnow, np_last_path) != 0;
             int song_changed = strcmp(tnow, np_last_title) != 0 || strcmp(anow, np_last_artist) != 0;
             if(art_changed){
+                ui_trace("track changed");
                 snprintf(np_last_path, sizeof np_last_path, "%s", idnow);
                 home_set_art_src(ui_current_thumb_src());
                 home_set_backdrop(ui_current_backdrop_src());
@@ -5201,7 +5227,18 @@ int main(int argc, char **argv){
             lv_indev_read(g_touch);   /* read the touch now: the latch must see the waking press, not an old sample */
         }
         if(g_touch && g_touch_raw>=0)lv_indev_read(g_touch);
+        lock_shield_sync();
+        uint32_t frame_t0 = lv_tick_get();
         uint32_t wait = lv_timer_handler();
+        {   /* slow frames: one summary a second while any frame took over 50 ms */
+            static uint32_t win_t0, win_n, win_slow, win_max;
+            uint32_t ft = lv_tick_get() - frame_t0;
+            win_n++; if(ft > 50) win_slow++; if(ft > win_max) win_max = ft;
+            if(lv_tick_get() - win_t0 >= 1000){
+                if(win_max > 50){ char w[80]; snprintf(w, sizeof w, "frames n=%u slow=%u max=%ums", (unsigned)win_n, (unsigned)win_slow, (unsigned)win_max); ui_trace(w); }
+                win_t0 = lv_tick_get(); win_n = win_slow = win_max = 0;
+            }
+        }
         if(bl_state != 2 && g_draw_dark){   /* waking: repaint everything, then light it (draw_set_dark) */
             /* Artwork completion is retained while dark and applied above. */
             draw_set_dark(0);
@@ -5254,7 +5291,10 @@ int main(int argc, char **argv){
                     sx=p.x; sy=p.y; lastx=p.x; lasty=p.y; sms=lv_tick_get();
                     g_press_sx = g_press_lx = p.x; g_press_sy = g_press_ly = p.y;
                     s_press_scr=screen_current();   /* a gesture belongs to the screen it STARTED on */
+                    lock_touch = g_ui_lock && s_press_scr != SCR_QUICK;
                     cover_tap = 0;
+                    if(lock_touch){ fsart_touch = sleep_touch = modal_touch = 0; nav_press_ok = 0; edge_back = 0; }
+                    else {
                     fsart_touch = ui_np_fsart_active();   /* latch: overlay owns this whole gesture */
                     sleep_touch = ui_np_overlay_active(); /* latch: the sleep popover owns this whole gesture */
                     /* latch: a dialog (or a press on the volume overlay) owns this whole gesture. g_touch_modal_press keeps
@@ -5278,6 +5318,7 @@ int main(int argc, char **argv){
                     }                                   /* the left edge is reserved for the back-swipe (not armed as a drag) */
                     nav_press_ok = nav_swipe_ok(s_press_scr, fsart_touch || sleep_touch || modal_touch, bl_state != 2);
                     edge_back = nav_press_ok && sx < BACK_START_MAX_X && !screen_on_drag_control(sx, sy);   /* a slow slide from the left edge is still a Back; a slider keeps its drag */
+                    }
                     fprintf(stderr,"TAP x=%d y=%d\n",sx,sy); fflush(stderr);
                     if(g_dbg && g_dbgdot){
                         lv_obj_set_pos(g_dbgdot, sx-13, sy-13);
@@ -5287,6 +5328,8 @@ int main(int argc, char **argv){
             } else if(ts==LV_INDEV_STATE_PRESSED){
                 last_activity = lv_tick_get();
                 lastx=p.x; lasty=p.y; g_press_lx=p.x; g_press_ly=p.y;
+                if(lock_touch){ nav_press_ok = 0; edge_back = 0; }   /* locked: track the finger only */
+                else {
                 int rim_own = 0;
                 if(!modal_touch && screen_dialog_open()){
                     /* a dialog opened under a gesture that was already running: end whatever it armed (rim scroll, cover-flow
@@ -5305,6 +5348,7 @@ int main(int argc, char **argv){
                     nav_press_ok = 0;
                 if(!nav_press_ok || (lv_indev_get_scroll_obj(g_touch) && lv_indev_get_scroll_dir(g_touch) == LV_DIR_VER))
                     edge_back = 0;
+                }
             } else if(ts==LV_INDEV_STATE_RELEASED && prev_ts==LV_INDEV_STATE_PRESSED){
                 /* The evdev driver can fuse the final movement into the release frame, so the last PRESSED
                  * sample (lastx/lasty) may lag the true lift point. Fold the release coordinates in (bounds-
@@ -5319,7 +5363,15 @@ int main(int argc, char **argv){
                     ui_np_seek_cancel();
                 }
                 if(p.x >= 0 && p.x < 360 && p.y >= 0 && p.y < 360){ lastx = p.x; lasty = p.y; g_press_lx = p.x; g_press_ly = p.y; }
-                if(rim_release()){
+                if(lock_touch){
+                    int dx = lastx - sx, dy = lasty - sy, adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+                    int cur = screen_current();
+                    if(cur != SCR_QUICK && cur != SCR_SAVER && sy < 40 && ady > adx*2 && dy > 0 &&
+                       dy >= g_swipe_thresh && lv_tick_elaps(sms) < 700){
+                        screen_show(SCR_QUICK);              /* the one gesture a lock allows */
+                        quicksettings_refresh(ui_view_playing());
+                    }
+                } else if(rim_release()){
                     /* rim-scroll owned this gesture -> no nav/tap classification */
                 } else {
                     /* release edge: classify the swipe */
@@ -5369,7 +5421,7 @@ int main(int argc, char **argv){
                             if(dx < 0) screen_show(SCR_NPHUB);
                             else       screen_back();
                         }
-                    } else if(cur==SCR_HOME && horiz && dx<0 && adx>=g_swipe_thresh && dt<700){
+                    } else if(cur==SCR_HOME && !kit_home_owns_swipe() && horiz && dx<0 && adx>=g_swipe_thresh && dt<700){
                         apps_reload();
                         screen_show(SCR_APPS);    /* slide in the Apps panel */
                     } else if(cur==SCR_ALBUMWALL && s_press_scr==SCR_ALBUMWALL){
@@ -5394,6 +5446,7 @@ int main(int argc, char **argv){
                     }
                     }
                 }
+                lock_touch = 0;
                 edge_back = 0; nav_press_ok = 0;   /* every release ends the gesture: rim scroll, seek, overlay and wake releases too */
             }
             if(!shutdown_touch) prev_ts = ts;

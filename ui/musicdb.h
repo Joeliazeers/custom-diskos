@@ -278,8 +278,15 @@ int  mdb_peq_is_graphic(int style_preset);   /* 1=graphic-editable (or empty), 0
 
 /* Complete validated V2.57 graphic row; 1=valid, 0=protected/missing, -1=read failed.
  * Q is retained verbatim; positions and frequencies must match the graphic layout. */
-typedef struct { int master, gains[10]; char q[10][5]; } mdb_peq_snapshot;
+typedef struct { int master, gains[10], freq[10], q100[10]; } mdb_peq_snapshot;   /* master + gains in TENTHS of a dB; freq Hz; Q x100 */
+#define MDB_PEQ_FREQ_MIN 20
+#define MDB_PEQ_FREQ_MAX 20000
+#define MDB_PEQ_Q100_MIN 10     /* Q 0.10 */
+#define MDB_PEQ_Q100_MAX 1000   /* Q 10.00 */
+int mdb_get_peq_tenths(int style_preset, int *master_out, int *gains_out);   /* mdb_get_peq, in tenths of a dB */
 int mdb_get_peq_snapshot(int slot, mdb_peq_snapshot *out);
+int mdb_peq_name(int slot, char *out, int n);          /* STYLE_NAME of a PEQ row: 1 read ("" when unset), -1 failed */
+int mdb_peq_set_name(int slot, const char *name);       /* 1 written (the player keeps it across band/master/flat edits) */
 int mdb_peq_selected(void);   /* fresh SYSCONFIG.EQ_TYPE; -1 unreadable */
 
 int  mdb_sysconfig_folder_jump(void);

@@ -127,8 +127,7 @@ static void ctx_artist_cb(lv_event_t *e){
     library_open_artist(a); screen_show(SCR_LIBRARY);
 }
 static void plpick_reload(void);
-static void ctx_addpl_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+void npmenu_add_current_to_playlist(void){
     if(ui_receiver_active()){ ui_toast("Return to Local first"); return; }
     if(!g_path[0]){ ui_toast("No song to add"); return; }   /* nothing playing/loaded */
     /* read the player's pos_id NOW (not the value cached at the last refresh): a track change since then would name the wrong row */
@@ -137,6 +136,9 @@ static void ctx_addpl_cb(lv_event_t *e){
     plpick_set_song(g_path, g_pos_id, now.have_track ? now.title : "");   /* add the current track (just that CUE/ISO track if it is one) */
     plpick_reload();                  /* refresh the playlist list */
     screen_show(SCR_PLPICK);
+}
+static void ctx_addpl_cb(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED) npmenu_add_current_to_playlist();
 }
 static void ctx_fav_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
@@ -472,7 +474,7 @@ void nphub_create(lv_obj_t *root){
 /* ---- tuning menu (SCR_TUNE): Play Mode + Equalizer cyclers --------------- */
 static const char *const T_MODE[] = { "Sequential","Shuffle","Repeat One","Repeat All","Single" };
 static const char *const T_EQ[]   = { "Off","Jazz","Rock","R&B","Hip-Hop","Pop","Dance","Classical","Retro","Sibilance 1","Sibilance 2",
-                                      "USER1","USER2","USER3","USER4","USER5","USER6","USER7","USER8","USER9","USER10" };  /* 11..20 = user PEQ slots */
+                                      g_eq_user_names[0], g_eq_user_names[1], g_eq_user_names[2], g_eq_user_names[3], g_eq_user_names[4], g_eq_user_names[5], g_eq_user_names[6], g_eq_user_names[7], g_eq_user_names[8], g_eq_user_names[9] };  /* 11..20 = user PEQ slots, by their names (eqcustom.c) */
 
 static lv_obj_t *g_mode_val, *g_eq_val;
 static int g_tune_built = 0;

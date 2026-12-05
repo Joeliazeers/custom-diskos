@@ -37,7 +37,7 @@ LV_FONT_DECLARE(font_icons_20)          /* FontAwesome 20px - EQ + Search glyphs
 #define QS_MAX_TILES 6                  /* grid holds two rows of three */
 
 /* ---- tile palette ---------------------------------------------------------------------------- */
-enum { QT_WIFI, QT_BT, QT_EQ, QT_SEARCH, QT_RESCAN, QT_MODE, QT_SCREENOFF,
+enum { QT_WIFI, QT_BT, QT_EQ, QT_SEARCH, QT_LOCK, QT_RESCAN, QT_MODE, QT_SCREENOFF,
        QT_SHUFFLE, QT_FAV, QT_LYRICS, QT_TIMER, QT_GAPLESS, QT_GAIN, QT_DRE, QT_RG, QT_OUTDOOR, QT_THEME,
        QT_BEAM, QT_COUNT };
 
@@ -55,7 +55,8 @@ static const qtile_t QTILES[QT_COUNT] = {
     [QT_BT]        = { "qs_t_bt",        "Bluetooth",  LV_SYMBOL_BLUETOOTH, THEME_FONT_UI_20, 1, 1 },
     [QT_EQ]        = { "qs_t_eq",        "EQ",         WI_EQ,               THEME_FONT_ICON_20,         1, 1 },
     [QT_SEARCH]    = { "qs_t_search",    "Search",     WI_SEARCH,           THEME_FONT_ICON_20,         1, 0 },
-    [QT_RESCAN]    = { "qs_t_rescan",    "Rescan",     LV_SYMBOL_REFRESH,   THEME_FONT_UI_20, 1, 0 },
+    [QT_LOCK]      = { "qs_t_lock",      "Lock",       " ",                 THEME_FONT_UI_20, 1, 0 },   /* drawn padlock (no font has one) */
+    [QT_RESCAN]    = { "qs_t_rescan",    "Rescan",     LV_SYMBOL_REFRESH,   THEME_FONT_UI_20, 0, 0 },   /* Lock took its default place */
     [QT_MODE]      = { "qs_t_mode",      "Source",     LV_SYMBOL_AUDIO,     THEME_FONT_UI_20, 1, 0 },
     [QT_SCREENOFF] = { "qs_t_screenoff", "Screen off", LV_SYMBOL_EYE_CLOSE, THEME_FONT_UI_20, 0, 0 },
     /* opt-in audio/playback tiles (default off; enable in Settings > Controls > Quick Settings) */
@@ -112,6 +113,7 @@ static int qtile_is_on(int id){
         case QT_GAIN:    return fw_gain_tag() && cfg_get_int("audio_gain", 0) == 1;   /* unmapped firmware: never lit */
         case QT_DRE:     return cfg_get_int("audio_dre", 1) == 1;
         case QT_OUTDOOR: return theme_outdoor();
+        case QT_LOCK:    return ui_lock_active();
         case QT_BEAM:    return beam_active();   /* lit while beaming (drawn lit; the tile itself is an action) */
         case QT_FAV:   { track_state_t raw, st; ipc_get_state(&raw); playback_display_state(&st, &raw); return st.path[0] && st.is_favorite; }   /* 15b: never lit while casting (the receiver's favourite state is unknown and the write is refused) */
         default:         return 0;   /* action tiles (Search/Rescan/Source/Screen off/Lyrics/Timer/RG) never lit */
@@ -119,10 +121,43 @@ static int qtile_is_on(int id){
 }
 
 static void tile_paint(int id, int on);
+/* ---- the Lock tile's padlock: a 22 px alpha mask drawn once (4x supersampled), tinted like a glyph ---------- */
+#define LOCK_PX 22
+static uint8_t g_lock_a8[LOCK_PX * LOCK_PX];
+static lv_image_dsc_t g_lock_img;
+static const lv_image_dsc_t *lock_icon(void){
+    if(g_lock_img.data) return &g_lock_img;
+    for(int y = 0; y < LOCK_PX; y++) for(int x = 0; x < LOCK_PX; x++){
+        int hit = 0;
+        for(int sy = 0; sy < 4; sy++) for(int sx = 0; sx < 4; sx++){
+            float fx = x + (sx + 0.5f) / 4, fy = y + (sy + 0.5f) / 4;
+            int in = fx >= 3.5f && fx <= 18.5f && fy >= 10.0f && fy <= 20.5f;          /* the body */
+            float dx = fx - 11.0f, dy = fy - 10.0f, d2 = dx*dx + dy*dy;                  /* the shackle: a half ring */
+            if(!in && fy <= 10.5f && d2 <= 6.6f*6.6f && d2 >= 4.0f*4.0f) in = 1;
+            if(!in && fy > 10.0f && fy <= 11.0f && ((fx >= 4.4f && fx <= 7.0f) || (fx >= 15.0f && fx <= 17.6f))) in = 1;
+            hit += in;
+        }
+        g_lock_a8[y * LOCK_PX + x] = (uint8_t)(hit * 255 / 16);
+    }
+    g_lock_img.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_lock_img.header.cf = LV_COLOR_FORMAT_A8;
+    g_lock_img.header.w = LOCK_PX; g_lock_img.header.h = LOCK_PX;
+    g_lock_img.header.stride = LOCK_PX;
+    g_lock_img.data_size = sizeof g_lock_a8;
+    g_lock_img.data = g_lock_a8;
+    return &g_lock_img;
+}
+/* the padlock takes the colour the theme gave the tile's glyph label */
+static void lock_icon_sync(void){
+    if(!g_tile_dot[QT_LOCK]) return;
+    lv_obj_t *g = lv_obj_get_child(g_tile_dot[QT_LOCK], 0), *im = lv_obj_get_child(g_tile_dot[QT_LOCK], 1);
+    if(g && im) lv_obj_set_style_image_recolor(im, lv_obj_get_style_text_color(g, 0), 0);
+}
 /* paint a tile, then centre its icon by INK (after the theme's final font: icon glyphs sit high or low in their line, so
  * centring the line box left them 2 px low in some themes); word tiles (terminal) keep their baseline */
 static void tile_recolor(int id, int on){
     tile_paint(id, on);
+    if(id == QT_LOCK) lock_icon_sync();
     if(g_tile_dot[id]) ui_glyph_center_ink(lv_obj_get_child(g_tile_dot[id], 0));
 }
 static void tile_paint(int id, int on){
@@ -130,7 +165,7 @@ static void tile_paint(int id, int on){
     lv_obj_t *c = g_tile_dot[id], *g = lv_obj_get_child(c, 0);
     if(theme_kit()->qs_tile){                         /* the theme's own tile */
         int toggle = id == QT_WIFI || id == QT_BT || id == QT_EQ || id == QT_SHUFFLE || id == QT_FAV || id == QT_GAPLESS
-                  || id == QT_GAIN || id == QT_DRE || id == QT_OUTDOOR || id == QT_BEAM;   /* the tiles qtile_is_on() can light */
+                  || id == QT_GAIN || id == QT_DRE || id == QT_OUTDOOR || id == QT_BEAM || id == QT_LOCK;   /* the tiles qtile_is_on() can light */
         kit_keep(c);                                  /* the theme painted it: the styling pass leaves it */
         theme_kit()->qs_tile(c, g, g_tile_lbl[id], on, toggle); return;
     }
@@ -175,6 +210,7 @@ static void tile_short_cb(lv_event_t *e){
         case QT_EQ:        eq_toggle(); break;
         case QT_SEARCH:    screen_show(SCR_SEARCH); break;
         case QT_RESCAN:    ui_rescan_library(); break;
+        case QT_LOCK:    { int on = !ui_lock_active(); ui_lock_set(on); tile_recolor(QT_LOCK, on); } break;   /* silent: the tile colour shows the state */
         case QT_MODE:      modes_open(); break;
         case QT_BEAM:      cast_ui_open(); break;   /* the picker explains a missing Wi-Fi itself; nothing is sent to the player */
         case QT_SCREENOFF: ui_request_sleep(); screen_show(SCR_SAVER); break;
@@ -265,6 +301,14 @@ static void build_tile(lv_obj_t *root, int id, int x, int y){
     lv_obj_set_style_text_font(g, theme_font(t->font), 0);
     lv_obj_set_style_text_color(g, qtile_is_on(id) ? TC(ON_ACCENT) : TC(TEXT_PRIMARY), 0);
     lv_obj_center(g);
+    if(id == QT_LOCK){
+        lv_obj_t *im = lv_image_create(c);
+        lv_obj_clear_flag(im, LV_OBJ_FLAG_CLICKABLE);
+        lv_image_set_src(im, lock_icon());
+        lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
+        lv_obj_center(im);
+        lock_icon_sync();
+    }
 
     lv_obj_t *lb = lv_label_create(root);
     lv_obj_clear_flag(lb, LV_OBJ_FLAG_CLICKABLE);

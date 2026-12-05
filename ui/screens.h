@@ -82,6 +82,14 @@ void ui_art_redo(void);                /* re-request the cover without same-albu
 void sharp_cover_set_source(const char *path);
 void sharp_cover_request(void);
 const lv_image_dsc_t *sharp_cover_get(void);
+const lv_image_dsc_t *sharp_cover_turned(int32_t tenths);   /* Stock NP: the sharp cover turned clockwise */
+void ui_np_seek_jog(int on);          /* theme: hold-and-turn seek anywhere on the cover */
+int  ui_np_scrubbing(void);           /* 1 while a seek drag is live */
+int  ui_np_jog(int32_t *turned, long *target_ms, long *span_ms);   /* 1 while a jog turn is live */
+void ui_trace(const char *what);     /* "TR <ms> <what>" in the log: timing of user-visible events (main.c) */
+int  screen_sliding(void);
+int  ui_lock_active(void);           /* Quick Settings Lock: touch ignored except the pull-down (main.c) */
+void ui_lock_set(int on);           /* 1 while a page slide is running (screenmgr.c) */
 void sharp_cover_invalidate(void);
 void ui_np_cover_changed(void);        /* rebind before shared pixels are freed */
 void ui_np_enter(void);                /* refresh on forward and back entry */
@@ -121,7 +129,12 @@ int  ui_detect_source_mode(void);          /* M17: the ACTUAL mode from the USB 
 void npmenu_set(const track_state_t *st, int playing, const void *thumb_src);
 void npmenu_close_transients(void);   /* dismiss lv_layer_top popups on navigation */
 int ui_set_favorite(int on);    /* love/unlove the current song (0104); 0 = refused (casting), nothing sent and the caller must not flip or toast */
+/* USER EQ slot names (eqcustom.c): "USER1".. or the name the user gave it; stable buffers, so menus may keep pointers */
+#define EQ_NAME_MAX 21                     /* 20 bytes + terminator */
+extern char g_eq_user_names[10][EQ_NAME_MAX];
+void eq_names_load(void);
 /* add-to-playlist picker (npmenus.c) */
+void npmenu_add_current_to_playlist(void);   /* open the picker for the playing song (Options > Add to Playlist) */
 void plpick_create(lv_obj_t *root);
 void plpick_set_song(const char *path, int pos_id, const char *title);   /* song to add when a playlist is tapped; pos_id (a2 pos_id, 0 = unknown) picks a CUE/ISO sub-track */
 void plpick_set_ids(const int *ids, int n);   /* instead: add exactly these SONG.IDs (a list as shown); then screen_show(SCR_PLPICK) */
@@ -270,6 +283,7 @@ void kbinput_open_validated(const char *title, const char *initial,
 /* same modal, but the text field is masked (dots) - for secrets like Wi-Fi passwords. */
 void kbinput_set_byte_limit(size_t bytes); /* current validated caller only; no truncation */
 void kbinput_open_password(const char *title, const char *initial, kbinput_done_cb_t cb);
+void kbinput_numeric_next(void);   /* call just before an open: start on the number page (dB, Hz, Q entry) */
 int  kbinput_active(void);   /* 1 while the modal keyboard is up (suppress gestures) */
 /* search */
 void search_create(lv_obj_t *root);
@@ -352,6 +366,7 @@ void ui_show_volume(int vol);      /* show the on-screen volume bar (auto-hides)
 void home_create(lv_obj_t *root);
 void home_set_clock(const char *t, const char *s);
 void home_set_art_enabled(int on);   /* 0 = the theme's Home pill shows no album art */
+int  kit_home_owns_swipe(void);         /* 1 = the theme's Home scrolls sideways itself (no swipe-left to Apps) */
 void home_set_backdrop_enabled(int on);   /* 0 = no blurred cover behind Home (the theme's own background) */
 void home_set_status(int batt, int charging, int wifi, int bt);
 void home_set_weather(const char *text);

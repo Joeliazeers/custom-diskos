@@ -99,6 +99,15 @@ EXPLICIT += [
         'light': seed(0xEFEDE8, 0xFFFFFF, 0xE4E1DA, 0xD6D2C9, 0x2B2F36, 0x4B5260, 0x6B7280, 0xD2603F, 0xFFFFFF,
                       0xE4E1DA, 0xD6D2C9, 0xD2603F, 0xD6D2C9, 0xF4D3C8),
     }),
+    ('stock', {   # FiiO's own V2.57 interface: black, pure-red titles and current rows, blue choice rings, maroon play key
+        'dark': dict(seed(0x000000, 0x141414, 0x262626, 0x333333, 0xFFFFFF, 0xC8C8C8, 0x8E8E8E, 0xFF0000, 0xFFFFFF,
+                          0x262626, 0x000000, 0x3498DB, 0x5B0522, 0x5B0522, selected=0x1A0000, sw_off=0x4A4A4A),
+                     SWITCH_ON=0x3498DB, CONTROL_FILL=0xFFFFFF, CONTROL_TRACK=0x303030, CONTROL_TRACK_STRONG=0x303030,
+                     FOLDER_ICON=0xFF0000, LIST_PRESSED=0x1A1A1A),
+        'light': dict(seed(0xFFFFFF, 0xF2F2F2, 0xE4E4E4, 0xD0D0D0, 0x111111, 0x444444, 0x6A6A6A, 0xD00000, 0xFFFFFF,
+                           0xE4E4E4, 0xFFFFFF, 0x1F78B4, 0x8A0A33, 0xF4C4C4, selected=0xFBE5E5),
+                      SWITCH_ON=0x1F78B4, CONTROL_FILL=0x111111, FOLDER_ICON=0xD00000),
+    }),
     ('zine', {   # photocopied music zine: black or paper, magenta ink, yellow highlighter
         'dark': seed(0x0E0E0E, 0x161616, 0x1B1B1B, 0x2A2A2A, 0xEDEDED, 0xC4C4C4, 0x9A9A9A, 0xFF3DA5, 0x000000,
                      0x2A2A2A, 0x1B1B1B, 0xFFE600, 0x111111, 0x5A1638),

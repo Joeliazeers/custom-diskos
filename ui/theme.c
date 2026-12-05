@@ -244,8 +244,30 @@ const lv_font_t *theme_font_chain(const theme_def_t *d, int r, lv_font_t *tf, lv
     }
     return tf;
 }
+/* A device-face theme (stock): each text role is the device's own TTC face (fontft) a little larger than Default's
+ * Montserrat size, as FiiO's screens are, with the role's international/CJK chain behind it for the LVGL symbols. The
+ * face comes from the device's firmware at runtime, so nothing is bundled; without it the role keeps Default's font. */
+static void theme_device_faces_install(void){
+    static const struct { theme_font_role_t r; int px, chain; } M[] = {
+        { THEME_FONT_UI_10, 11, 10 }, { THEME_FONT_UI_12, 13, 12 }, { THEME_FONT_UI_14, 15, 14 },
+        { THEME_FONT_UI_16, 18, 16 }, { THEME_FONT_UI_18, 20, 18 }, { THEME_FONT_UI_20, 22, 20 },
+        { THEME_FONT_UI_22, 24, 22 }, { THEME_FONT_UI_24, 26, 24 }, { THEME_FONT_UI_28, 30, 28 },
+        { THEME_FONT_UI_32, 34, 32 }, { THEME_FONT_UI_36, 38, 36 }, { THEME_FONT_UI_40, 42, 40 },
+        { THEME_FONT_USER_14, 16, 14 }, { THEME_FONT_USER_16, 18, 16 }, { THEME_FONT_USER_18, 20, 18 },
+        { THEME_FONT_USER_20, 22, 20 }, { THEME_FONT_HEADER, 22, 20 }, { THEME_FONT_HEADER_SM, 19, 18 },
+        { THEME_FONT_CLOCK, 44, 40 }, { THEME_FONT_SAVER_CLOCK, 64, 40 }, { THEME_FONT_DATE, 18, 16 } };
+    for(unsigned i = 0; i < sizeof M / sizeof M[0]; i++){
+        const lv_font_t *f = fontft_font(M[i].px);
+        if(!f) continue;
+        g_tf[M[i].r] = *f;
+        g_tf[M[i].r].fallback = ui_font_cjk(M[i].chain);
+        indic_font_register(&g_tf[M[i].r], M[i].px);
+        g_tfp[M[i].r] = &g_tf[M[i].r];
+    }
+}
 static void theme_fonts_install(void){
     for(int r = 0; r < THEME_FONT_COUNT; r++) g_tfp[r] = theme_font_chain(g_def, r, &g_tf[r], &g_tf_ft[r]);
+    if(g_def && g_def->device_face) theme_device_faces_install();
     /* a text size the theme's set lacks takes the theme's nearest own face: otherwise Default's face shows through
      * (the weather's "Fetching..." in Montserrat on a monospace theme) */
     static const theme_font_role_t GAP[][3] = { { THEME_FONT_UI_22, THEME_FONT_UI_24, THEME_FONT_UI_20 },

@@ -122,11 +122,10 @@ static inline uint32_t vin_lerp(uint32_t a, uint32_t b, uint32_t w){   /* per-ch
     return rb | ag;
 }
 __attribute__((optimize("O2")))
-static void vinyl_rotate(int32_t tenths)
+static void cover_rotate_into(uint32_t *out, int32_t tenths)
 {
-    if (!g_vout || !g_vbuf) return;
+    if (!out || !g_vbuf) return;
     const uint32_t *src = (const uint32_t *)g_vbuf;
-    uint32_t *out = (uint32_t *)g_vout;
     double a = (double)tenths * 3.14159265358979 / 1800.0;
     int32_t c = (int32_t)lround(cos(a) * 65536.0), sn = (int32_t)lround(sin(a) * 65536.0);
     const int32_t h = VIN_W / 2;
@@ -165,8 +164,28 @@ static void vinyl_rotate(int32_t tenths)
             o[x] = vin_lerp(vin_lerp(p00, p10, fx), vin_lerp(p01, p11, fx), fy) | 0xFF000000u;   /* opaque: see below */
         }
     }
+}
+static void vinyl_rotate(int32_t tenths)
+{
+    if (!g_vout || !g_vbuf) return;
+    cover_rotate_into((uint32_t *)g_vout, tenths);
     lv_image_cache_drop(&g_vodsc);
     if (g_vinyl) lv_obj_invalidate(g_vinyl);
+}
+/* Stock theme Now Playing: the shared sharp cover turned clockwise by `tenths` of a degree into its own opaque 360 px
+ * copy (stock's Cover Animation = Rotate). NULL while there is no valid cover. The caller invalidates its widget. */
+static uint8_t *g_nout = NULL;
+static lv_image_dsc_t g_nodsc;
+const lv_image_dsc_t *sharp_cover_turned(int32_t tenths)
+{
+    if (!g_vbuf_valid || !g_vbuf) return NULL;
+    if (!g_nout && !(g_nout = calloc((size_t)VIN_W * VIN_W, 4))) return NULL;
+    g_nodsc = g_vdsc;
+    g_nodsc.data = g_nout;
+    g_nodsc.header.cf = LV_COLOR_FORMAT_XRGB8888;   /* opaque: the turned square always covers the round panel */
+    cover_rotate_into((uint32_t *)g_nout, tenths);
+    lv_image_cache_drop(&g_nodsc);
+    return &g_nodsc;
 }
 
 static void song_visibility(void);
@@ -298,8 +317,8 @@ static void sharp_pixels_clear(void){
     g_vbuf_valid = g_vbound = 0;
     if(g_vinyl) lv_image_set_src(g_vinyl, NULL);
     ui_np_cover_changed();
-    lv_image_cache_drop(&g_vdsc); lv_image_cache_drop(&g_vodsc);
-    free(g_vbuf); g_vbuf = NULL; free(g_vout); g_vout = NULL;
+    lv_image_cache_drop(&g_vdsc); lv_image_cache_drop(&g_vodsc); lv_image_cache_drop(&g_nodsc);
+    free(g_vbuf); g_vbuf = NULL; free(g_vout); g_vout = NULL; free(g_nout); g_nout = NULL; g_nodsc.data = NULL;
     g_vdsc.data = g_vodsc.data = NULL;
     vinyl_update_vis();
 }
@@ -367,7 +386,8 @@ void sharp_cover_set_identity(const char *path, const art_picture_id *picture, i
  * Unknown sources hide retained pixels; a verified different identity detaches before freeing. */
 static int sharp_retained(void)
 {
-    return !strcmp(theme_kit()->id, "bauhaus") || cfg_get_int("saver_style", 0) == 4 || ui_np_fsart_active();
+    return !strcmp(theme_kit()->id, "bauhaus") || !strcmp(theme_kit()->id, "stock") ||
+           cfg_get_int("saver_style", 0) == 4 || ui_np_fsart_active();
 }
 
 /* Install without requiring a vinyl widget. The descriptor belongs to the provider. */

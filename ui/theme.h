@@ -36,7 +36,7 @@ int         theme_variant(void);                    /* 0 dark, 1 light (the acti
 int         theme_outdoor(void);                    /* 1 = Outdoor mode (light variant + full backlight) this run */
 /* Built-in colour presets (cfg "theme_preset"): 0 = Default, then the generated ones (theme_presets.inc). Each has an
  * explicit dark and light palette; Appearance / Outdoor pick which of the two is active. */
-#define THEME_PRESET_COUNT 8
+#define THEME_PRESET_COUNT 9
 extern const char *const theme_preset_names[THEME_PRESET_COUNT];
 int         theme_preset(void);                     /* the active preset index (THEME_PRESET_CUSTOM = the saved one) */
 #define THEME_PRESET_CUSTOM 100                     /* cfg theme_preset value: use /usr/data/diskos-custom-theme.json */
@@ -73,6 +73,8 @@ typedef struct theme_def {
     unsigned plain;                           /* THEME_PLAIN_*: screens without the texture */
     int fixed_accent;                         /* 1 = the theme's accent always (no album-art / user accent) */
     const struct theme_kit *kit;              /* NULL = Default's components */
+    int device_face;                          /* 1 = every text role uses the device's own TTC face (fontft) at the
+                                               * role's size, with the international/CJK chain behind it (stock) */
 } theme_def_t;
 const theme_def_t *theme_def(void);
 int         theme_screen_plain(unsigned which);   /* 1 = this screen is plain canvas in the active theme */

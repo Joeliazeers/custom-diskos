@@ -434,20 +434,59 @@ static int32_t seek_pt_to_value(int x, int y){
 }
 
 /* press: returns 1 if this touch could be a seek (and arms the recognizer) */
+/* Jog seek (the Stock theme): turn the cover - clockwise forward, counter-clockwise back, by the angle turned
+ * (one turn = JOG_MS_PER_REV), anywhere outside the centre. The path tells a turn from a navigation swipe: a turn goes
+ * round the centre at about the same distance, a swipe moves towards or away from it. After a still hold of
+ * JOG_HOLD_MS any movement turns. */
+#define JOG_MS_PER_REV 60000
+#define JOG_HOLD_MS    350
+#define JOG_DEAD       40     /* px around the centre where the angle is too jumpy to read */
+#define JOG_DECIDE     24     /* px of travel before a moving touch is classified */
+#define JOG_MIN_R      60     /* a turn starts at least this far from the centre */
+static int g_seek_jog;
+static int32_t g_jog_last, g_jog_acc, g_jog_v0, g_jog_r0;
+static uint32_t g_jog_t0;
+void ui_np_seek_jog(int on){ g_seek_jog = on; }
+int  ui_np_scrubbing(void){ return g_scrubbing; }
+static long g_jog_target = -1, g_jog_span;
+/* the live jog for a theme that draws it: 1 while turning, with the angle turned (tenths of a degree, clockwise +),
+ * the target and the length of the window it seeks in (ms) */
+int ui_np_jog(int32_t *turned, long *target_ms, long *span_ms){
+    if(!g_seek_jog || !g_seek_on || g_jog_target < 0) return 0;
+    if(turned) *turned = g_jog_acc;
+    if(target_ms) *target_ms = g_jog_target;
+    if(span_ms) *span_ms = g_jog_span;
+    return 1;
+}
+static int32_t jog_angle(int x, int y){ return (int32_t)lround(atan2((double)(y - RING_CY), (double)(x - RING_CX)) * 1800.0 / M_PI); }
+static int jog_press(int x, int y){
+    lv_point_t p = { .x = x, .y = y };
+    lv_obj_t *keys[] = { btn_prev, btn_pp, btn_next, btn_fav, btn_sleep, btn_mode, btn_beam };
+    for(unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        if(keys[i] && lv_obj_is_visible(keys[i]) && lv_obj_hit_test(keys[i], &p)) return 0;   /* a shown key keeps its tap */
+    int dx = x - RING_CX, dy = y - RING_CY;
+    if(dx*dx + dy*dy < JOG_DEAD*JOG_DEAD) return 0;
+    g_jog_r0 = (int32_t)lround(sqrt((double)(dx*dx + dy*dy)));
+    g_jog_last = jog_angle(x, y); g_jog_acc = 0; g_jog_v0 = shown_progress; g_jog_t0 = lv_tick_get(); g_jog_target = -1;
+    return 1;
+}
 int ui_np_seek_press(int x, int y){
     g_seek_cand = 0; g_seek_on = 0; g_scrubbing = 0;   /* also clears a stuck scrub from a missed release */
     lv_point_t p = { .x = x, .y = y };
-    if(btn_beam && !lv_obj_has_flag(btn_beam, LV_OBJ_FLAG_HIDDEN) &&
+    if(btn_beam && lv_obj_is_visible(btn_beam) &&
        lv_obj_hit_test(btn_beam, &p)) return 0;
-    if(btn_mode && !lv_obj_has_flag(btn_mode, LV_OBJ_FLAG_HIDDEN) &&
+    if(btn_mode && lv_obj_is_visible(btn_mode) &&
        lv_obj_hit_test(btn_mode, &p)) return 0;
     if(y < 40) return 0;                          /* top drawer zone */
     if(y >= HOME_SWIPE_Y) return 0;               /* bottom edge band: the Home swipe starts here, never a seek */
     if(ui_receiver_active()) return 0;                                    /* nothing to seek */
     if(g_track_dur <= 0 && g_seek_available) return 0;
+    if(g_seek_jog){ if(!jog_press(x, y)) return 0; }
+    else {
     if(!seek_on_band(x, y, 34)) return 0;         /* not on the ring (grab band) */
     if(g_seek_bar){ if(x < 64) return 0; }        /* line seek: a touch from the left edge stays a back swipe */
     else if(seek_rel_angle(x, y) > ARC_SWEEP) return 0;/* in the bottom gap (transport buttons), not the arc */
+    }
     g_seek_sx = x; g_seek_sy = y; g_seek_cand = 1;
     g_seek_blocked = !g_seek_available || !np_identity_current(&g_np_identity);
     g_scrub_identity = g_np_identity;
@@ -464,6 +503,37 @@ int ui_np_seek_move(int x, int y){
     if(g_seek_blocked) return 1;
     int dx = x - g_seek_sx, dy = y - g_seek_sy;
     int adx = dx<0?-dx:dx, ady = dy<0?-dy:dy;
+    if(g_seek_jog){
+        int cx = x - RING_CX, cy = y - RING_CY;
+        if(cx*cx + cy*cy >= JOG_DEAD*JOG_DEAD){        /* near the centre the angle is noise: skip those samples */
+            int32_t a = jog_angle(x, y), d = a - g_jog_last;
+            if(d > 1800) d -= 3600; else if(d < -1800) d += 3600;
+            g_jog_acc += d; g_jog_last = a;
+        }
+        if(!g_seek_on){
+            if(adx < 10 && ady < 10) return 0;                                  /* still holding */
+            if(lv_tick_elaps(g_jog_t0) < JOG_HOLD_MS){                        /* moved without a hold: turn or swipe? */
+                if(dx*dx + dy*dy < JOG_DECIDE*JOG_DECIDE) return 0;              /* not enough travel to tell */
+                double r = sqrt((double)(cx*cx + cy*cy));
+                double round_px = fabs((double)g_jog_acc) * M_PI / 1800.0 * (r + g_jog_r0) / 2;   /* travel round the centre */
+                double radial_px = fabs(r - g_jog_r0);                                          /* travel to/from it */
+                if(g_jog_r0 < JOG_MIN_R || round_px < 2.5 * radial_px){ g_seek_cand = 0; return 0; }   /* a swipe */
+            }
+            g_seek_on = 1; g_scrubbing = 1;
+        }
+        long span = g_scrub_hi - g_scrub_lo;
+        if(span <= 0) return 1;
+        int64_t v = g_jog_v0 + (int64_t)g_jog_acc * JOG_MS_PER_REV / 3600 * 1000 / span;
+        if(v < 0) v = 0; else if(v > 1000) v = 1000;
+        seek_show((int32_t)v);
+        shown_progress = (int32_t)v;
+        long rel = (long)(v * span / 1000);
+        g_jog_target = rel; g_jog_span = span;
+        char b[12]; mmss(rel, b, sizeof b); set_label_text_changed(t_elapsed, b);
+        char r[12]; mmss(span - rel, r, sizeof r);
+        char rr[14]; snprintf(rr, sizeof rr, "-%s", r); set_label_text_changed(t_remain, rr);
+        return 1;
+    }
     if(!seek_on_band(x, y, 48)){                   /* wandered off the ring -> a nav swipe */
         if(g_seek_on){ g_seek_on = 0; g_scrubbing = 0; seek_show(shown_progress); }
         g_seek_cand = 0; return 0;
@@ -636,6 +706,7 @@ static int np_control_click(lv_event_t *e){
 }
 static void transport_cb(lv_event_t *e)
 {
+    if(lv_event_get_code(e) == LV_EVENT_CLICKED){ char w[40]; snprintf(w, sizeof w, "tap %s", (const char *)lv_event_get_user_data(e)); ui_trace(w); }
     if(np_control_click(e)) ui_transport_command((const char *)lv_event_get_user_data(e));
 }
 
@@ -1086,6 +1157,7 @@ lv_obj_t *kit_edge_header(lv_obj_t *root, const char *title, lv_event_cb_t back_
 /* Favorites heart on Now Playing: filled+accent when the current track is a
  * favorite, outline+grey otherwise. Tap toggles it (movement-guarded so a swipe
  * doesn't accidentally favorite). The 0104 command is sent via ui_set_favorite. */
+static lv_color_t np_rest_color(void){ return theme_kit()->np_keys_white ? TC(ON_ACCENT) : TC(TEXT_MUTED); }
 static void fav_refresh(int on, int have)
 {
     g_np_fav = on; g_np_have = have;
@@ -1096,10 +1168,14 @@ static void fav_refresh(int on, int have)
         else     lv_obj_add_flag(btn_fav, LV_OBJ_FLAG_HIDDEN);
     }
     /* Favourite is refused while casting (ui_set_favorite): the heart is shown dimmed like the QS tile and the menu row; a tap says why. Only a change touches it. */
-    lv_opa_t want_opa = playback_source() != PB_SRC_LOCAL ? LV_OPA_50 : LV_OPA_COVER;
+    lv_opa_t want_opa = !theme_kit()->fav_is_addpl && playback_source() != PB_SRC_LOCAL ? LV_OPA_50 : LV_OPA_COVER;
     if(lv_obj_get_style_opa(btn_fav, LV_PART_MAIN) != want_opa) lv_obj_set_style_opa(btn_fav, want_opa, 0);
-    set_label_text_changed(fav_icon, on ? HEART_FILLED : HEART_OUTLINE);
-    lv_color_t c = on ? accent : TC(TEXT_MUTED);
+    if(theme_kit()->fav_is_addpl){   /* the key adds to a playlist: a plain plus, never lit by the favourite state */
+        set_label_text_changed(fav_icon, LV_SYMBOL_PLUS);
+        if(lv_obj_get_style_text_font(fav_icon, LV_PART_MAIN) != TF(UI_24)) lv_obj_set_style_text_font(fav_icon, TF(UI_24), LV_PART_MAIN);
+        on = 0;
+    } else set_label_text_changed(fav_icon, on ? HEART_FILLED : HEART_OUTLINE);
+    lv_color_t c = on ? accent : np_rest_color();
     if(!lv_color_eq(lv_obj_get_style_text_color(fav_icon, LV_PART_MAIN), c)) lv_obj_set_style_text_color(fav_icon, c, LV_PART_MAIN);
 }
 
@@ -1119,6 +1195,7 @@ static void fav_click_cb(lv_event_t *e)
             int dx = p.x - g_fav_px, dy = p.y - g_fav_py;
             if((dx<0?-dx:dx) > 18 || (dy<0?-dy:dy) > 18) return;   /* was a swipe (cst816t wobble tolerance) */
         }
+        if(theme_kit()->fav_is_addpl){ npmenu_add_current_to_playlist(); return; }
         if(!ui_set_favorite(!g_np_fav)) return;   /* refused while casting: no heart flip, no hold, no second toast */
         fav_refresh(!g_np_fav, 1);      /* g_np_fav now holds the NEW (toggled) value */
         /* hold this value for the current track until the player confirms via a2 */
@@ -1142,12 +1219,14 @@ static void beam_click_cb(lv_event_t *e)
         int dx = p.x - g_beam_px, dy = p.y - g_beam_py;
         if((dx<0?-dx:dx) > 18 || (dy<0?-dy:dy) > 18) return;   /* was a swipe */
     }
+    if(theme_kit()->beam_is_queue){ upnext_open(); return; }
     cast_ui_open();
 }
 static void beam_refresh(void)
 {
     if(!beam_icon) return;
-    lv_color_t c = ui_cast_phase() == 2 ? accent : TC(TEXT_MUTED);
+    lv_color_t c = theme_kit()->beam_is_queue ? np_rest_color()   /* the queue key has no cast state to show */
+                 : ui_cast_phase() == 2 ? accent : np_rest_color();
     if(!lv_color_eq(lv_obj_get_style_text_color(beam_icon, LV_PART_MAIN), c)) lv_obj_set_style_text_color(beam_icon, c, LV_PART_MAIN);
 }
 /* The status line ("Beaming to X" / "Paused - X") sits in the album label: in the accent colour (a state style, so every theme's own colour comes
@@ -1185,7 +1264,7 @@ static void mode_refresh(int wm)
                      : (wm == 2 || wm == 3) ? LV_SYMBOL_LOOP
                      : MODE_ARROW;                       /* 0 and 4 use the arrow */
     lv_label_set_text(mode_icon, icon);
-    lv_obj_set_style_text_color(mode_icon, wm ? accent : TC(TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(mode_icon, wm ? accent : np_rest_color(), LV_PART_MAIN);
     if(wm == 2 || wm == 4) lv_obj_remove_flag(mode_one, LV_OBJ_FLAG_HIDDEN);
     else                   lv_obj_add_flag(mode_one, LV_OBJ_FLAG_HIDDEN);
 }
@@ -1283,7 +1362,8 @@ void ui_set_np_style(int vinyl)
 {
     if(!cover) return;
     g_np_vinyl = vinyl;
-    lv_obj_set_style_radius(cover, !strcmp(theme_kit()->id, "bauhaus") ? 0 : vinyl ? (COVER_D/2) : 14, LV_PART_MAIN);
+    lv_obj_set_style_radius(cover, (!strcmp(theme_kit()->id, "bauhaus") || !strcmp(theme_kit()->id, "stock")) ? 0
+                                   : vinyl ? (COVER_D/2) : 14, LV_PART_MAIN);
     if(spindle) {
         if(vinyl && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(spindle, LV_OBJ_FLAG_HIDDEN);
         else      lv_obj_add_flag(spindle, LV_OBJ_FLAG_HIDDEN);
@@ -1641,11 +1721,15 @@ static void fsart_reload_img(void){
     }
 }
 
+/* Themes whose Now Playing shows the sharp 360 px cover edge to edge (bauhaus's half, stock's whole screen). */
+static int np_sharp_theme(void){ return !strcmp(theme_kit()->id, "bauhaus") || !strcmp(theme_kit()->id, "stock"); }
+
 /* The parent supplies the crop; the provider supplies borrowed sharp pixels. */
 void ui_np_cover_changed(void)
 {
+    ui_trace(sharp_cover_get() ? "cover changed (sharp)" : "cover changed");
     if (!cover_img) return;
-    int bauhaus = !strcmp(theme_kit()->id, "bauhaus");
+    int bauhaus = np_sharp_theme();
     const lv_image_dsc_t *sharp = bauhaus ? sharp_cover_get() : NULL;
     int d = sharp ? 360 : COVER_D;
     lv_image_set_src(cover_img, NULL);   /* detach even if the next file source fails to open */
@@ -1664,7 +1748,7 @@ void ui_np_cover_changed(void)
 static void np_sharp_demand(void)
 {
     if (screen_current() != SCR_NOWPLAYING || !ui_screen_backlight_on()) return;
-    if (!strcmp(theme_kit()->id, "bauhaus") || (fsart_on && fsart_local())) sharp_cover_request();
+    if (np_sharp_theme() || (fsart_on && fsart_local())) sharp_cover_request();
 }
 /* main.c: the panel is lit again; a demand skipped while dark is made now */
 void ui_np_wake(void){ np_sharp_demand(); }
@@ -2180,6 +2264,7 @@ static int book_chapter_window(const track_state_t *st, long *lo, long *hi)
 static lv_obj_t *g_sleep_dlg, *g_sleep_eoc;
 void ui_np_close_overlays(void){ if(g_sleep_dlg){ lv_obj_del(g_sleep_dlg); g_sleep_dlg = NULL; g_sleep_eoc = NULL; } }
 int ui_np_cover_hit(int x, int y){   /* main.c: a press on the (visible) cover is a cover tap, not a seek */
+    if(g_seek_jog) return 0;                       /* jog: the whole cover is the seek surface (a hold tells them apart) */
     if(ui_receiver_active() || !cover || lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN)) return 0;
     lv_area_t a; lv_obj_get_coords(cover, &a);
     return x >= a.x1 && x <= a.x2 && y >= a.y1 && y <= a.y2;
@@ -2303,7 +2388,7 @@ int ui_take_art_force(void){ int f = g_art_force; g_art_force = 0; return f; }
 /* Entry also handles unchanged state after a fresh theme process or SD denial. */
 void ui_np_enter(void)
 {
-    if (!g_np_small_valid && (strcmp(theme_kit()->id, "bauhaus") || !sharp_cover_get())) ui_art_retry();
+    if (!g_np_small_valid && (!np_sharp_theme() || !sharp_cover_get())) ui_art_retry();
     g_art_force = 1;
     ui_np_cover_changed();
     np_sharp_demand();
@@ -3376,7 +3461,7 @@ void ui_create(lv_obj_t *root)
     ui_on(btn_fav, fav_click_cb, LV_EVENT_CLICKED, NULL, "ui.fav", UI_CORE);
     fav_icon = lv_label_create(btn_fav);
     lv_obj_set_style_text_font(fav_icon, TF(ICON_28), LV_PART_MAIN);
-    lv_obj_set_style_text_color(fav_icon, TC(TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(fav_icon, np_rest_color(), LV_PART_MAIN);
     lv_label_set_text(fav_icon, HEART_OUTLINE);
     lv_obj_center(fav_icon);
     lv_obj_add_flag(btn_fav, LV_OBJ_FLAG_HIDDEN);   /* shown once a track loads */
@@ -3390,7 +3475,7 @@ void ui_create(lv_obj_t *root)
     ui_on(btn_sleep, sleep_click_cb, LV_EVENT_CLICKED, NULL, "ui.sleep", UI_CORE);
     sleep_icon = lv_label_create(btn_sleep);
     lv_obj_set_style_text_font(sleep_icon, TF(ICON_28), LV_PART_MAIN);
-    lv_obj_set_style_text_color(sleep_icon, TC(TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(sleep_icon, np_rest_color(), LV_PART_MAIN);
     lv_label_set_text(sleep_icon, MOON_ICON);
     lv_obj_center(sleep_icon);
     lv_obj_add_flag(btn_sleep, LV_OBJ_FLAG_HIDDEN);   /* shown only for audiobooks */
@@ -3426,7 +3511,7 @@ void ui_create(lv_obj_t *root)
     ui_on(btn_beam, beam_click_cb, LV_EVENT_CLICKED, NULL, "ui.beam", UI_CORE);
     beam_icon = lv_label_create(btn_beam);
     lv_obj_set_style_text_font(beam_icon, TF(ICON_28), LV_PART_MAIN);
-    lv_obj_set_style_text_color(beam_icon, TC(TEXT_MUTED), LV_PART_MAIN);
+    lv_obj_set_style_text_color(beam_icon, np_rest_color(), LV_PART_MAIN);
     lv_label_set_text(beam_icon, BEAM_GLYPH);
     lv_obj_center(beam_icon);
 
@@ -3527,6 +3612,7 @@ void ui_create(lv_obj_t *root)
         lv_obj_set_style_bg_opa(dot, i==0 ? LV_OPA_COVER : LV_OPA_60, LV_PART_MAIN);
     }
 
+    g_seek_jog = 0;                                /* only a theme that asks for the jog gets it */
     if(theme_kit()->nowplaying){                   /* the active theme lays Now Playing out its own way */
         np_parts_t np = { scr, backdrop, ring, cover, cover_img, cover_note, btn_fav, fav_icon, btn_sleep, sleep_icon,
                           btn_mode, mode_icon, mode_one, title, artist, album, btn_prev, btn_pp, btn_next, t_elapsed,
@@ -3731,7 +3817,7 @@ void ui_update(const track_state_t *st)
             lv_obj_add_flag(btn_mode, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(btn_sleep, LV_OBJ_FLAG_HIDDEN);   /* moon replaces the heart for books */
             int armed = ui_sleep_state(NULL);                   /* accent the moon while a timer is set */
-            lv_obj_set_style_text_color(sleep_icon, armed ? accent : TC(TEXT_MUTED), LV_PART_MAIN);
+            lv_obj_set_style_text_color(sleep_icon, armed ? accent : np_rest_color(), LV_PART_MAIN);
         } else {
             lv_obj_remove_flag(btn_mode, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(btn_sleep, LV_OBJ_FLAG_HIDDEN);

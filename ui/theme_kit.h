@@ -171,6 +171,11 @@ typedef struct theme_kit {
     int saver_mer_apart;                      /* the saver's AM/PM beside the digits instead of in the clock face: 1 = in a small
                                                * text face (hi-fi: its segment face has no letters), 2 = in the theme's date
                                                * face (bauhaus: as on its Home, and "5:53 PM" was too wide for the saver) */
+    int np_keys_white;                        /* 1 = Now Playing key icons at rest are white (not the muted grey) */
+    int beam_is_queue;                        /* 1 = the Beam key opens Up Next instead of the cast picker */
+    int fav_is_addpl;                         /* 1 = the heart key is "Add to Playlist" (favourites stay in Options) */
+    int plain_slides;                         /* 1 = page slides without the depth scrim: the screen beneath is not redrawn
+                                               * on every frame (stock: its full-screen cover made each slide stutter) */
 } theme_kit_t;
 
 const theme_kit_t *theme_kit(void);          /* the active theme's kit, entries already resolved (never NULL) */

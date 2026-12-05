@@ -682,7 +682,7 @@ static const char *const OPT_MODE[] = { "Sequential", "Shuffle", "Repeat One", "
 /* 0..10 = built-in presets; 11..20 = the ten user PEQ slots (USER1..USER10), edited in Custom EQ.
  * Index here maps 1:1 to STYLE_PRESET, so the chosen row is exactly what ui_apply_eq() selects. */
 static const char *const OPT_EQ[]   = { "Off","Jazz","Rock","R&B","Hip-Hop","Pop","Dance","Classical","Retro","Sibilance 1","Sibilance 2",
-                                        "USER1","USER2","USER3","USER4","USER5","USER6","USER7","USER8","USER9","USER10" };
+                                        g_eq_user_names[0], g_eq_user_names[1], g_eq_user_names[2], g_eq_user_names[3], g_eq_user_names[4], g_eq_user_names[5], g_eq_user_names[6], g_eq_user_names[7], g_eq_user_names[8], g_eq_user_names[9] };   /* the USER slots' own names (eqcustom.c) */
 static const char *const OPT_SLEEP[] = { "Off","15 min","30 min","45 min","60 min","90 min" };
 static const char *const OPT_SLEEP_ACT[] = { "Pause","Shut down" };
 static const char *const OPT_IDLE_OFF[POWER_IDLE_N] = { "Off","5 min","10 min","30 min","60 min","90 min","120 min" };

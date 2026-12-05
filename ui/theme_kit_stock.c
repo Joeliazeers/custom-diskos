@@ -1,0 +1,506 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 diskOS contributors */
+/* theme_kit_stock.c - "stock": the look and flow of FiiO's own V2.57 interface on diskOS.
+ *
+ * Home is stock's carousel of large icons (Browse files, Now playing, Streaming, Category, Settings), Now Playing is
+ * the sharp cover filling the screen under a dim, with a scrolling title, a round maroon play key and a row of round
+ * keys, and lists are plain rows under a centred red title. The pictures and the face are FiiO's own, read from the
+ * device's firmware at runtime (/usr/project/config): nothing of FiiO's is bundled, and without them the theme falls
+ * back to LVGL symbols and Default's fonts. Home drops Search and play/pause, as on stock; Now Playing
+ * keeps every key and the ring's turn-to-seek band around the edge. */
+#include "theme.h"
+#include "theme_kit.h"
+#include "screens.h"
+#include "folderbrowser.h"
+#include "system.h"
+#include "custom_saver_apply.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+lv_obj_t *kit_edge_header(lv_obj_t *root, const char *title, lv_event_cb_t back_cb);   /* ui.c */
+
+/* ---- FiiO's pictures, from the device's own firmware ---- */
+#define STOCK_IMG_DIR "/usr/project/config/img/"
+enum { IMG_FILES, IMG_PLAYING, IMG_STREAMING, IMG_CATEGORY, IMG_SETTINGS, IMG_COUNT };
+static struct { const char *rel; lv_image_dsc_t dsc; int tried; lv_image_dsc_t small; int small_tried; } g_img[IMG_COUNT] = {
+    [IMG_FILES]     = { "apps/launcher/file_p.png" },
+    [IMG_PLAYING]   = { "apps/launcher/playing_p.png" },
+    [IMG_STREAMING] = { "apps/launcher/streaming_media_p.png" },
+    [IMG_CATEGORY]  = { "apps/launcher/all_songs_p.png" },
+    [IMG_SETTINGS]  = { "apps/launcher/setting_p.png" },
+};
+/* decoded once and kept (five ~80 KB icons); NULL = the file is missing or unreadable */
+static const lv_image_dsc_t *stock_img(int i){
+    if(i < 0 || i >= IMG_COUNT) return NULL;
+    if(g_img[i].tried) return g_img[i].dsc.data ? &g_img[i].dsc : NULL;
+    g_img[i].tried = 1;
+    char path[160];
+    snprintf(path, sizeof path, STOCK_IMG_DIR "%s", g_img[i].rel);
+    int w = 0, h = 0;
+    unsigned char *px = custom_still_load(path, &w, &h);   /* bounded PNG read, already BGRA */
+    if(!px || w <= 0 || h <= 0){ if(px) custom_still_free(px); return NULL; }
+    lv_image_dsc_t *d = &g_img[i].dsc;
+    d->header.magic = LV_IMAGE_HEADER_MAGIC;
+    d->header.cf = LV_COLOR_FORMAT_ARGB8888;
+    d->header.w = w; d->header.h = h; d->header.stride = w * 4;
+    d->data_size = w * h * 4;
+    d->data = px;
+    return d;
+}
+
+/* A side item's picture, shrunk once (area average over premultiplied colour, so edges keep no dark fringe). Drawing it
+ * at rest is a plain copy; LVGL resampling it on every frame is what made Home and every slide over it stutter. */
+#define CAR_REST_SCALE 136            /* 256 - 120: a neighbour's size, as car_shape() puts it */
+static const lv_image_dsc_t *stock_img_small(int i){
+    const lv_image_dsc_t *big = stock_img(i);
+    if(!big) return NULL;
+    if(g_img[i].small_tried) return g_img[i].small.data ? &g_img[i].small : big;
+    g_img[i].small_tried = 1;
+    int sw = big->header.w, sh = big->header.h;
+    int dw = (sw * CAR_REST_SCALE + 128) / 256, dh = (sh * CAR_REST_SCALE + 128) / 256;
+    if(dw < 1 || dh < 1) return big;
+    uint8_t *out = malloc((size_t)dw * dh * 4);
+    if(!out) return big;
+    const uint8_t *src = big->data;
+    for(int y = 0; y < dh; y++){
+        int y0 = y * sh / dh, y1 = (y + 1) * sh / dh; if(y1 <= y0) y1 = y0 + 1;
+        for(int x = 0; x < dw; x++){
+            int x0 = x * sw / dw, x1 = (x + 1) * sw / dw; if(x1 <= x0) x1 = x0 + 1;
+            uint32_t b = 0, g = 0, r = 0, a = 0, n = 0;
+            for(int yy = y0; yy < y1; yy++) for(int xx = x0; xx < x1; xx++){
+                const uint8_t *q = src + (size_t)yy * big->header.stride + (size_t)xx * 4;
+                b += (uint32_t)q[0] * q[3]; g += (uint32_t)q[1] * q[3]; r += (uint32_t)q[2] * q[3]; a += q[3]; n++;
+            }
+            uint8_t *o = out + ((size_t)y * dw + x) * 4;
+            o[3] = (uint8_t)(a / n);
+            if(a){ o[0] = (uint8_t)(b / a); o[1] = (uint8_t)(g / a); o[2] = (uint8_t)(r / a); }
+            else o[0] = o[1] = o[2] = 0;
+        }
+    }
+    lv_image_dsc_t *d = &g_img[i].small;
+    d->header.magic = LV_IMAGE_HEADER_MAGIC;
+    d->header.cf = LV_COLOR_FORMAT_ARGB8888;
+    d->header.w = dw; d->header.h = dh; d->header.stride = dw * 4;
+    d->data_size = (uint32_t)dw * dh * 4;
+    d->data = out;
+    return d;
+}
+
+/* ---- header and lists: a centred red title, plain rows, ">" chevrons ---- */
+static lv_obj_t *stock_header(lv_obj_t *root, const char *title, lv_event_cb_t back_cb){
+    lv_obj_t *t = kit_edge_header(root, title, back_cb);
+    lv_obj_set_style_text_color(t, TC(ACCENT_PRIMARY), 0);
+    return t;
+}
+static void stock_style(lv_obj_t *o, kit_role_t r){
+    switch(r){
+    case KIT_TITLE:
+        lv_obj_set_style_text_color(o, TC(ACCENT_PRIMARY), 0);
+        break;
+    case KIT_ROW:   /* no cards: text on the canvas, a faint press */
+        lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(o, 0, 0);
+        lv_obj_set_style_shadow_width(o, 0, 0);
+        lv_obj_set_style_radius(o, 12, 0);
+        lv_obj_set_style_bg_color(o, TC(LIST_PRESSED), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_STATE_PRESSED);
+        break;
+    case KIT_ROW_CHEVRON:   /* stock's lists carry no drill-down marks */
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        break;
+    case KIT_SECTION:
+        lv_obj_set_style_text_color(o, TC(TEXT_MUTED), 0);
+        break;
+    case KIT_POPUP:
+        lv_obj_set_style_radius(o, 24, 0);
+        lv_obj_set_style_border_width(o, 0, 0);
+        break;
+    case KIT_SLIDER: case KIT_BAR:
+        lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+        break;
+    default: break;
+    }
+}
+
+/* ---- Home: stock's carousel ---- */
+#define CAR_ITEM_W 170
+#define CAR_ITEM_H 230
+static lv_obj_t *g_car;
+
+/* the item at the centre is full size; its neighbours shrink and drop, as on stock */
+#define CAR_MAX 8
+static lv_obj_t *g_car_btn[CAR_MAX], *g_car_pic[CAR_MAX];
+static int g_car_img[CAR_MAX], g_car_n;
+static int car_find(lv_obj_t *btn){ for(int i = 0; i < g_car_n; i++) if(g_car_btn[i] == btn) return i; return -1; }
+/* Each item by its distance from the centre: smaller and lower towards the sides, as on stock. Only the picture
+ * shrinks; at rest the centre one is the full picture and its neighbours the pre-shrunk copy (no resampling), and
+ * only while the carousel moves is a picture scaled live. */
+static void car_shape(lv_obj_t *car){
+    lv_area_t ca; lv_obj_get_coords(car, &ca);
+    int cx = (ca.x1 + ca.x2) / 2;
+    for(uint32_t i = 0; i < lv_obj_get_child_count(car); i++){
+        lv_obj_t *it = lv_obj_get_child(car, (int32_t)i);
+        lv_area_t a; lv_obj_get_coords(it, &a);
+        int d = LV_ABS((a.x1 + a.x2) / 2 - cx);
+        if(d > CAR_ITEM_W) d = CAR_ITEM_W;
+        int32_t scale = 256 - d * 120 / CAR_ITEM_W;
+        int32_t dy = d * 48 / CAR_ITEM_W;
+        if(lv_obj_get_style_translate_y(it, 0) != dy) lv_obj_set_style_translate_y(it, dy, 0);
+        int k = car_find(it);
+        if(k < 0 || !g_car_pic[k] || g_car_img[k] < 0) continue;      /* a symbol stand-in: left at its size */
+        const lv_image_dsc_t *big = stock_img(g_car_img[k]), *want;
+        int32_t live;
+        if(scale >= 256){ want = big; live = 256; }
+        else if(scale <= CAR_REST_SCALE){ want = stock_img_small(g_car_img[k]); live = 256; }
+        else { want = big; live = scale; }
+        if(!big || !want) continue;
+        if(lv_image_get_src(g_car_pic[k]) != (const void *)want) lv_image_set_src(g_car_pic[k], want);
+        if(want == big) lv_image_set_pivot(g_car_pic[k], big->header.w / 2, 0);
+        if(lv_image_get_scale(g_car_pic[k]) != live) lv_image_set_scale(g_car_pic[k], live);
+    }
+}
+static void car_scroll_cb(lv_event_t *e){ car_shape(lv_event_get_target(e)); }
+
+/* restyle an existing Home button into a carousel item: its own children hidden, the stock picture and a caption */
+static void car_dress(lv_obj_t *btn, int img, const char *caption, const char *fallback_symbol){
+    for(uint32_t i = 0; i < lv_obj_get_child_count(btn); i++)
+        lv_obj_add_flag(lv_obj_get_child(btn, (int32_t)i), LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_parent(btn, g_car);
+    lv_obj_set_size(btn, CAR_ITEM_W, CAR_ITEM_H);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(btn, 0, 0);
+    lv_obj_set_style_shadow_width(btn, 0, 0);
+    lv_obj_set_style_radius(btn, 0, 0);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_set_style_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    kit_keep(btn);
+    const lv_image_dsc_t *d = stock_img(img);
+    lv_obj_t *pic;
+    if(d){ pic = lv_image_create(btn); lv_image_set_src(pic, d); }
+    else {   /* no stock picture on this device: a large symbol in its place */
+        pic = lv_label_create(btn);
+        lv_label_set_text(pic, fallback_symbol);
+        lv_obj_set_style_text_font(pic, TF(UI_40), 0);
+        lv_obj_set_style_text_color(pic, TC(ACCENT_PRIMARY), 0);
+    }
+    lv_obj_clear_flag(pic, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 0);
+    kit_keep(pic);
+    int k = car_find(btn);
+    if(k < 0 && g_car_n < CAR_MAX) k = g_car_n++;
+    if(k >= 0){ g_car_btn[k] = btn; g_car_pic[k] = d ? pic : NULL; g_car_img[k] = d ? img : -1; }
+    lv_obj_t *cap = lv_label_create(btn);
+    lv_label_set_text(cap, caption);
+    lv_obj_set_style_text_font(cap, TF(UI_20), 0);
+    lv_obj_set_style_text_color(cap, TC(TEXT_PRIMARY), 0);
+    lv_obj_clear_flag(cap, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 160);
+    kit_keep(cap);
+}
+static void car_files_cb(lv_event_t *e){ (void)e; folderbrowser_open(); }
+static void car_screen_cb(lv_event_t *e){ screen_show((int)(intptr_t)lv_event_get_user_data(e)); }
+static lv_obj_t *car_new(lv_event_cb_t cb, void *ud, const char *action){
+    lv_obj_t *b = lv_button_create(g_car);
+    lv_obj_remove_style_all(b);
+    ui_on(b, cb, LV_EVENT_CLICKED, ud, action, UI_REACHABLE);
+    return b;
+}
+static void stock_home(const home_parts_t *p){
+    home_set_backdrop_enabled(0);                      /* stock's Home is plain black */
+    lv_obj_t *hide[] = { p->clock, p->date, p->weather, p->hint };
+    for(unsigned i = 0; i < sizeof hide / sizeof hide[0]; i++) if(hide[i]) lv_obj_add_flag(hide[i], LV_OBJ_FLAG_HIDDEN);
+
+    g_car_n = 0;                                       /* a rebuilt Home registers its items again */
+    g_car = lv_obj_create(p->root);
+    lv_obj_remove_style_all(g_car);
+    lv_obj_set_size(g_car, 360, CAR_ITEM_H + 60);
+    lv_obj_set_pos(g_car, 0, 76);
+    lv_obj_set_flex_flow(g_car, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_left(g_car, (360 - CAR_ITEM_W) / 2, 0);
+    lv_obj_set_style_pad_right(g_car, (360 - CAR_ITEM_W) / 2, 0);
+    lv_obj_set_style_pad_column(g_car, 0, 0);
+    lv_obj_set_scroll_dir(g_car, LV_DIR_HOR);
+    lv_obj_set_scroll_snap_x(g_car, LV_SCROLL_SNAP_CENTER);
+    lv_obj_set_scrollbar_mode(g_car, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_flag(g_car, LV_OBJ_FLAG_SCROLL_ONE);
+    lv_obj_clear_flag(g_car, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_add_event_cb(g_car, car_scroll_cb, LV_EVENT_SCROLL, NULL);
+    kit_keep(g_car);
+
+    /* stock's order: Browse files, Now playing, Streaming, Category, Settings */
+    car_dress(car_new(car_files_cb, NULL, "home.files"), IMG_FILES, "Browse files", LV_SYMBOL_DIRECTORY);
+    car_dress(p->np, IMG_PLAYING, "Now playing", LV_SYMBOL_PLAY);
+    car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_APPS, "home.apps"), IMG_STREAMING, "Streaming", LV_SYMBOL_WIFI);
+    car_dress(p->library, IMG_CATEGORY, "Category", LV_SYMBOL_AUDIO);
+    car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_SETTINGS, "home.settings"), IMG_SETTINGS, "Settings",
+              LV_SYMBOL_SETTINGS);
+
+    /* stock's Home has neither a play key nor Search: both stay hidden (play/pause is on Now Playing and the side key) */
+    if(p->pp) lv_obj_add_flag(p->pp, LV_OBJ_FLAG_HIDDEN);
+    if(p->search) lv_obj_add_flag(p->search, LV_OBJ_FLAG_HIDDEN);
+
+    /* open on Now playing, like stock after a track has played */
+    lv_obj_update_layout(g_car);
+    lv_obj_scroll_to_view(p->np, LV_ANIM_OFF);
+    car_shape(g_car);
+}
+/* Home's horizontal swipes belong to the carousel while it is on screen; Apps stays one tap away (Streaming) */
+int kit_home_owns_swipe(void){ return g_car && lv_obj_is_valid(g_car) && theme_kit()->home == stock_home; }
+static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv_color_t accent){
+    (void)pill; (void)progress; (void)have_track; (void)accent;   /* the carousel item shows no progress */
+}
+
+/* ---- Now Playing ----
+ * Stock V2.57 with Cover Animation = Rotate (its factory setting): the bare cover fills the screen and turns clockwise
+ * once every 24 s while playing (measured on stock in the emulator: 62-64 degrees per 4.24 s, steady), and stands still
+ * while paused. A tap on the cover brings the controls up over a dim; another tap, or 5 s untouched, takes them away.
+ * Hold the cover, then turn it: clockwise forward, counter-clockwise back (ui.c's jog seek). As on stock's Simple View,
+ * the cover turns with the finger and a small pill shows the target and the length ("1:18/4:04 »"). */
+#define NP_SPIN_MS_PER_REV 24000
+#define NP_CONTROLS_MS     5000
+static lv_obj_t *g_np_root, *g_np_cover_img, *g_np_ctrl, *g_np_dim, *g_np_elapsed, *g_np_remain, *g_np_pill, *g_np_pill_lbl;
+static int32_t g_np_turn;            /* the live finger turn added to the spin (tenths of a degree) */
+static int32_t g_np_ref; static int g_np_fwd = 1;   /* the pill arrow: last settled turn and its direction */
+/* The play key's tap: the spin follows it at once. diskOS learns a pause only when the position stops moving
+ * (about 2 s later); until it agrees, or for 3 s at most, the tap's intent drives the spin. */
+static uint32_t g_np_pp_tick; static int g_np_pp_want;
+static void np_pp_tap(lv_event_t *e){ (void)e; g_np_pp_tick = lv_tick_get(); if(!g_np_pp_tick) g_np_pp_tick = 1; g_np_pp_want = !ui_is_playing(); }
+static lv_timer_t *g_np_timer;
+static uint32_t g_np_tick, g_np_spin_ms;
+static int32_t g_np_drawn = -1;      /* the angle last turned into the picture, -1 = none yet */
+static int g_np_shown, g_np_scrub, g_np_was_here;
+
+static void stock_np_progress(int value){ (void)value; }   /* no progress line on stock's first page */
+
+static void np_show(lv_obj_t *o, int on){
+    if(!o) return;
+    if(on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+/* what is on screen follows two inputs: controls wanted, and a turn in progress (which shows the time instead) */
+static void np_layout(void){
+    np_show(g_np_ctrl, g_np_shown && !g_np_scrub);
+    np_show(g_np_dim, g_np_shown && !g_np_scrub);   /* turning shows the bare cover, as stock */
+    np_show(g_np_pill, g_np_scrub);
+    np_show(g_np_elapsed, 0);
+    np_show(g_np_remain, 0);
+}
+static void np_cover_tap(lv_event_t *e){
+    (void)e;
+    if(ui_np_scrubbing()) return;
+    g_np_shown = !g_np_shown;
+    np_layout();
+}
+static void np_tick(lv_timer_t *t){
+    if(!g_np_root || !lv_obj_is_valid(g_np_root)){ lv_timer_delete(t); g_np_timer = NULL; return; }
+    uint32_t now = lv_tick_get(), dt = now - g_np_tick;
+    g_np_tick = now;
+    int here = screen_current() == SCR_NOWPLAYING;
+    if(here && !g_np_was_here){ g_np_shown = 0; np_layout(); }   /* every visit starts on the bare cover */
+    g_np_was_here = here;
+    if(!here || !ui_screen_backlight_on()) return;
+    if(screen_sliding()) return;   /* no new cover angle while a page slides: each one is a full-screen resample */
+
+    int scrub = ui_np_scrubbing();
+    if(scrub != g_np_scrub){ g_np_scrub = scrub; np_layout(); }
+    int32_t turned = 0; long target = 0, span = 0;
+    if(ui_np_jog(&turned, &target, &span)){
+        g_np_turn = turned;                                               /* the cover follows the finger */
+        char a[12], b[12], t[40];
+        snprintf(a, sizeof a, "%ld:%02ld", target / 60000, target / 1000 % 60);
+        snprintf(b, sizeof b, "%ld:%02ld", span / 60000, span / 1000 % 60);
+        /* the arrow shows the way the finger goes now (3 degrees settle it), not the sum since the press */
+        if(turned - g_np_ref > 30){ g_np_fwd = 1; g_np_ref = turned; } else if(g_np_ref - turned > 30){ g_np_fwd = 0; g_np_ref = turned; }
+        snprintf(t, sizeof t, "%s/%s %s", a, b, g_np_fwd ? "\xC2\xBB" : "\xC2\xAB");   /* » forward, « back */
+        if(strcmp(lv_label_get_text(g_np_pill_lbl), t)) lv_label_set_text(g_np_pill_lbl, t);
+    } else {
+        g_np_ref = 0; g_np_fwd = 1;
+    }
+    if(!ui_np_jog(NULL, NULL, NULL) && g_np_turn){                       /* let go: the spin carries on from there */
+        int64_t ms = (int64_t)g_np_turn * NP_SPIN_MS_PER_REV / 3600;
+        g_np_spin_ms = (uint32_t)(((int64_t)g_np_spin_ms + ms) % NP_SPIN_MS_PER_REV + NP_SPIN_MS_PER_REV) % NP_SPIN_MS_PER_REV;
+        g_np_turn = 0;
+    }
+    if(g_np_shown && !scrub && lv_display_get_inactive_time(NULL) > NP_CONTROLS_MS){ g_np_shown = 0; np_layout(); }
+
+    int playing = ui_is_playing();
+    if(g_np_pp_tick){
+        if(playing == g_np_pp_want || now - g_np_pp_tick > 3000) g_np_pp_tick = 0;
+        else playing = g_np_pp_want;
+    }
+    if(playing && !g_np_turn && !scrub && dt < 1000) g_np_spin_ms = (g_np_spin_ms + dt) % NP_SPIN_MS_PER_REV;
+    int32_t angle = (int32_t)((((int64_t)g_np_spin_ms * 3600 / NP_SPIN_MS_PER_REV + g_np_turn) % 3600 + 3600) % 3600);
+    const void *src = lv_image_get_src(g_np_cover_img);
+    const lv_image_dsc_t *sharp = sharp_cover_get();
+    if(!sharp) { g_np_drawn = -1; return; }                            /* no full-size cover: ui.c's picture stays */
+    int ours = g_np_drawn >= 0 && src && src != (const void *)sharp;   /* the turned copy is what is shown */
+    if(ours && angle == g_np_drawn) return;                             /* paused, or under one step: nothing to do */
+    const lv_image_dsc_t *d = sharp_cover_turned(angle);
+    if(!d) return;
+    g_np_drawn = angle;
+    if(src != (const void *)d){
+        lv_image_set_src(g_np_cover_img, d);
+        lv_image_set_scale(g_np_cover_img, 256);
+        lv_image_set_rotation(g_np_cover_img, 0);
+        lv_obj_center(g_np_cover_img);
+    } else lv_obj_invalidate(g_np_cover_img);
+}
+static void round_key(lv_obj_t *k, int d){
+    lv_obj_set_size(k, d, d);
+    lv_obj_set_style_radius(k, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(k, TC(ON_ACCENT), 0);
+    lv_obj_set_style_bg_opa(k, LV_OPA_30, 0);
+    lv_obj_set_style_bg_opa(k, LV_OPA_50, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(k, 0, 0);
+    lv_obj_set_style_shadow_width(k, 0, 0);
+    lv_obj_set_ext_click_area(k, 4);
+}
+static void stock_np(const np_parts_t *p){
+    ui_np_backdrop_enabled(0);
+    ui_np_seek_jog(1);
+    g_np_root = p->root; g_np_cover_img = p->cover_img;
+    g_np_elapsed = p->elapsed; g_np_remain = p->remain;
+    lv_obj_set_style_bg_color(p->root, TC(CANVAS), 0);
+    lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
+
+    /* the sharp cover, edge to edge (ui.c keeps the 360 px picture for this theme) */
+    lv_obj_set_size(p->cover, 360, 360);
+    lv_obj_set_pos(p->cover, 0, 0);
+    lv_obj_set_style_radius(p->cover, 0, 0);
+    lv_obj_set_ext_click_area(p->cover, 0);
+    lv_obj_clear_flag(p->cover, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_center(p->cover_img);
+    lv_obj_move_to_index(p->cover, 0);
+    lv_obj_add_event_cb(p->cover, np_cover_tap, LV_EVENT_SHORT_CLICKED, NULL);   /* a hold (to turn) is no tap */
+    g_np_dim = lv_obj_create(p->cover);   /* inside the cover, over the art only: every control stays above it */
+    lv_obj_remove_style_all(g_np_dim);
+    lv_obj_set_size(g_np_dim, 360, 360);
+    lv_obj_set_style_bg_color(g_np_dim, TC(SCRIM), 0);
+    lv_obj_set_style_bg_opa(g_np_dim, LV_OPA_50, 0);
+    lv_obj_clear_flag(g_np_dim, LV_OBJ_FLAG_CLICKABLE);   /* a tap goes through to the cover */
+    kit_keep(g_np_dim);
+
+    /* the ring stays as an invisible part (ui.c draws progress into it); seeking is the jog */
+    lv_obj_set_style_opa(p->ring, LV_OPA_TRANSP, 0);
+
+    /* every control lives in one layer the tap shows and hides */
+    g_np_ctrl = lv_obj_create(p->root);
+    lv_obj_remove_style_all(g_np_ctrl);
+    lv_obj_set_size(g_np_ctrl, 360, 360);
+    lv_obj_set_pos(g_np_ctrl, 0, 0);
+    lv_obj_clear_flag(g_np_ctrl, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_np_ctrl, LV_OBJ_FLAG_SCROLLABLE);
+    kit_keep(g_np_ctrl);
+    lv_obj_t *layer[] = { p->title, p->artist, p->prev, p->pp, p->next, p->mode, p->fav, p->sleep, p->beam,
+                          p->dots[0], p->dots[1] };
+    for(unsigned i = 0; i < sizeof layer / sizeof layer[0]; i++) if(layer[i]) lv_obj_set_parent(layer[i], g_np_ctrl);
+
+    /* scrolling title and the artist, centred near the top */
+    lv_obj_set_width(p->title, 280);
+    lv_label_set_long_mode(p->title, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_font(p->title, TF(UI_24), 0);
+    lv_obj_set_style_text_color(p->title, TC(ON_ACCENT), 0);
+    lv_obj_set_style_text_align(p->title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(p->title, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_set_width(p->artist, 240);
+    lv_obj_set_style_text_font(p->artist, TF(UI_16), 0);
+    lv_obj_set_style_text_color(p->artist, TC(ON_ACCENT), 0);
+    lv_obj_set_style_text_align(p->artist, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(p->artist, LV_ALIGN_TOP_MID, 0, 92);
+    lv_obj_add_flag(p->album, LV_OBJ_FLAG_HIDDEN);
+    if(p->pos) lv_obj_add_flag(p->pos, LV_OBJ_FLAG_HIDDEN);
+
+    /* |<  (II)  >|: white glyphs either side of a large maroon disc */
+    lv_obj_t *side[2] = { p->prev, p->next };
+    for(int i = 0; i < 2; i++){
+        lv_obj_set_style_text_font(side[i], TF(UI_32), 0);
+        lv_obj_set_style_text_color(side[i], TC(ON_ACCENT), 0);
+        lv_obj_set_style_bg_opa(side[i], LV_OPA_TRANSP, 0);
+        lv_obj_align(side[i], LV_ALIGN_TOP_MID, i ? 116 : -116, 160);
+        lv_obj_set_ext_click_area(side[i], 12);
+    }
+    lv_obj_set_size(p->pp, 92, 92);
+    lv_obj_add_event_cb(p->pp, np_pp_tap, LV_EVENT_CLICKED, NULL);   /* the spin answers the tap at once */
+    lv_obj_set_style_radius(p->pp, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(p->pp, TC(DECOR_2), 0);
+    lv_obj_set_style_bg_opa(p->pp, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_font(p->pp, TF(UI_36), 0);
+    /* white glyph: diskOS recolours the play key with the album accent on every track, so the white is held by a
+     * state style, which outranks the default-state colour whatever order they are set in */
+    lv_obj_set_style_text_color(p->pp, TC(ON_ACCENT), LV_STATE_USER_3);
+    lv_obj_add_state(p->pp, LV_STATE_USER_3);
+    lv_obj_set_style_text_align(p->pp, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_pad_top(p->pp, 26, 0);
+    lv_obj_align(p->pp, LV_ALIGN_TOP_MID, 0, 134);
+
+    /* stock's jog pill: the target and the length, a little below the centre (the times stay hidden) */
+    g_np_pill = lv_obj_create(p->root);
+    lv_obj_remove_style_all(g_np_pill);
+    lv_obj_set_size(g_np_pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(g_np_pill, TC(SCRIM), 0);
+    lv_obj_set_style_bg_opa(g_np_pill, LV_OPA_60, 0);
+    lv_obj_set_style_radius(g_np_pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_hor(g_np_pill, 16, 0);
+    lv_obj_set_style_pad_ver(g_np_pill, 6, 0);
+    lv_obj_clear_flag(g_np_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(g_np_pill, LV_ALIGN_CENTER, 0, 52);
+    kit_keep(g_np_pill);
+    g_np_pill_lbl = lv_label_create(g_np_pill);
+    lv_label_set_text(g_np_pill_lbl, "");
+    lv_obj_set_style_text_font(g_np_pill_lbl, TF(UI_20), 0);
+    lv_obj_set_style_text_color(g_np_pill_lbl, TC(ON_ACCENT), 0);
+    kit_keep(g_np_pill_lbl);
+    lv_obj_add_flag(p->sep, LV_OBJ_FLAG_HIDDEN);
+
+    /* the row of round keys: play order, heart (the moon takes its slot for books), Up Next (the Beam key, re-aimed) */
+    round_key(p->mode, 60); lv_obj_align(p->mode, LV_ALIGN_TOP_MID, -86, 258);
+    round_key(p->fav, 60); lv_obj_align(p->fav, LV_ALIGN_TOP_MID, 0, 258);
+    round_key(p->sleep, 60); lv_obj_align(p->sleep, LV_ALIGN_TOP_MID, 0, 258);
+    round_key(p->beam, 60); lv_obj_align(p->beam, LV_ALIGN_TOP_MID, 86, 258);
+    lv_obj_t *icons[] = { p->mode_icon, p->fav_icon, p->sleep_icon };
+    for(unsigned i = 0; i < sizeof icons / sizeof icons[0]; i++) if(icons[i]) lv_obj_center(icons[i]);
+    lv_obj_t *beam_glyph = lv_obj_get_child(p->beam, 0);
+    if(beam_glyph){
+        lv_obj_set_style_text_font(beam_glyph, TF(UI_24), 0);
+        lv_label_set_text(beam_glyph, LV_SYMBOL_LIST);
+        lv_obj_set_style_text_color(beam_glyph, TC(ON_ACCENT), 0);
+        lv_obj_center(beam_glyph);
+    }
+
+    /* small page dots at the bottom edge, as on stock */
+    for(int i = 0; i < 2; i++) if(p->dots[i]){
+        lv_obj_set_size(p->dots[i], 6, 6);
+        lv_obj_align(p->dots[i], LV_ALIGN_BOTTOM_MID, i ? 6 : -6, -12);
+    }
+
+    g_np_shown = 0; g_np_scrub = 0; g_np_was_here = 0; g_np_drawn = -1; g_np_turn = 0;
+    np_layout();
+    g_np_tick = lv_tick_get();
+    if(!g_np_timer) g_np_timer = lv_timer_create(np_tick, 33, NULL);   /* ~30 fps, as diskOS's Vinyl spin */
+}
+static void stock_cover_state(lv_obj_t *cover, lv_obj_t *note, int show, int loading){
+    if(!cover || !note) return;
+    lv_obj_set_style_bg_color(cover, TC(SURFACE), 0);
+    lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(cover, 0, 0);
+    lv_label_set_text(note, loading ? LV_SYMBOL_REFRESH : LV_SYMBOL_AUDIO);
+    lv_obj_set_style_text_font(note, TF(UI_40), 0);
+    lv_obj_set_style_text_color(note, TC(TEXT_MUTED), 0);
+    if(show) lv_obj_align(note, LV_ALIGN_CENTER, 0, -100);   /* above the controls, where the art's centre would be */
+}
+
+const theme_kit_t theme_kit_stock = {
+    .id = "stock",
+    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1,
+    .header = stock_header,
+    .style = stock_style,
+    .home = stock_home,
+    .home_progress = stock_home_progress,
+    .nowplaying = stock_np,
+    .np_progress = stock_np_progress,
+    .np_cover_state = stock_cover_state,
+};

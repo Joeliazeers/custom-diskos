@@ -2955,6 +2955,35 @@ static int peq_tok_int(const char *js, const jsmntok_t *t, long *out){
     if(p != end) return 0;   /* exponent / extra dot / junk inside the token */
     *out = neg ? -v : v; return 1;
 }
+/* Parse [-]digits[.d[0...]] as TENTHS (2.1 -> 21, -0.5 -> -5, 3 -> 30): one significant decimal, any further
+ * decimals must be zero (stock spells 2.1 as "2.10" at times). No exponent, no junk. */
+static int peq_parse_tenths(const char *p, const char *end, long *out){
+    int neg = 0; if(p < end && *p == '-'){ neg = 1; p++; }
+    if(p >= end || !(*p>='0'&&*p<='9')) return 0;
+    long v = 0; while(p < end && *p>='0'&&*p<='9'){ if(v > 1000000) return 0; v = v*10 + (*p-'0'); p++; }
+    v *= 10;
+    if(p < end && *p == '.'){
+        p++; if(p >= end || !(*p>='0'&&*p<='9')) return 0;
+        v += *p - '0'; p++;
+        while(p < end && *p>='0'&&*p<='9'){ if(*p != '0') return 0; p++; }
+    }
+    if(p != end) return 0;
+    *out = neg ? -v : v; return 1;
+}
+/* Parse [-]digits[.dd[0...]] as HUNDREDTHS (0.7 -> 70, 2.5 -> 250, 0.71 -> 71); further decimals must be zero. */
+static int peq_parse_hundredths(const char *p, const char *end, long *out){
+    if(p >= end || !(*p>='0'&&*p<='9')) return 0;
+    long v = 0; while(p < end && *p>='0'&&*p<='9'){ if(v > 100000) return 0; v = v*10 + (*p-'0'); p++; }
+    v *= 100;
+    if(p < end && *p == '.'){
+        p++; if(p >= end || !(*p>='0'&&*p<='9')) return 0;
+        v += (*p - '0') * 10; p++;
+        if(p < end && *p>='0'&&*p<='9'){ v += *p - '0'; p++; }
+        while(p < end && *p>='0'&&*p<='9'){ if(*p != '0') return 0; p++; }
+    }
+    if(p != end) return 0;
+    *out = v; return 1;
+}
 static int peq_key_is(const char *js, const jsmntok_t *t, const char *s){   /* object key == s (raw, no escapes) */
     int n = t->end - t->start;
     return n == (int)strlen(s) && strncmp(js + t->start, s, (size_t)n) == 0;
@@ -2966,7 +2995,8 @@ static int peq_key_is(const char *js, const jsmntok_t *t, const char *s){   /* o
  * GFREQ[i] (number, position-preserving), qValue=="0.7" (string), gain=an integer string in [-12,12]; and
  * MASTER_GAIN is an integer in [-12,12]. Anything else (parametric params, out-of-range gains the editor
  * would clamp, or a structure it can't round-trip) is NOT graphic -> the caller preserves it.
- * The V2.57 snapshot also accepts 0.70/0.71 and requires each position, retaining Q verbatim. */
+ * The V2.57 snapshot (out != NULL) instead accepts any peaking band the 0678 command can carry: frequency 20..20000 Hz,
+ * Q 0.10..10.00 (kept as hundredths), gains in tenths; filterType must stay 0 and each position must match. */
 static int peq_read_graphic(int style_preset, mdb_peq_snapshot *out){
     mdb_peq_snapshot row = {0};
     static const int GFREQ[10] = {32,64,125,250,500,1000,2000,4000,8000,16000};
@@ -2979,7 +3009,11 @@ static int peq_read_graphic(int style_preset, mdb_peq_snapshot *out){
         /* master gain: an integer in [-12,12], fully consumed (a fraction/exponent/out-of-range would be
          * dropped or clamped by the editor on save). An empty/NULL master is 0 -> fine. */
         const char *ms = (const char*)sqlite3_column_text(st, 0);
-        if(ms && ms[0]){
+        if(out && ms && ms[0]){   /* V2.57 snapshot: tenths of a dB (-12.0..12.0) */
+            long mt;
+            if(!peq_parse_tenths(ms, ms + strlen(ms), &mt) || mt < -120 || mt > 120) graphic = 0;
+            else row.master = (int)mt;
+        } else if(ms && ms[0]){
             const char *p = ms; int neg = 0, ok = 1; long mv = 0;
             if(*p == '-'){ neg = 1; p++; }
             if(!(*p>='0'&&*p<='9')) ok = 0;
@@ -2989,7 +3023,7 @@ static int peq_read_graphic(int style_preset, mdb_peq_snapshot *out){
             if(neg) mv = -mv;
             if(!ok || mv < -12 || mv > 12) graphic = 0;
         }
-        row.master = sqlite3_column_int(st, 0);
+        if(!out) row.master = sqlite3_column_int(st, 0);
         const char *js = (const char*)sqlite3_column_text(st, 1);
         if(out && !js) graphic = 0;
         int jlen = js ? sqlite3_column_bytes(st, 1) : 0;
@@ -3014,13 +3048,27 @@ static int peq_read_graphic(int style_preset, mdb_peq_snapshot *out){
                         if(val->type == JSMN_OBJECT || val->type == JSMN_ARRAY){ graphic = 0; break; }  /* no nested values */
                         long v;
                         if(peq_key_is(js, k, "filterType")){ if(have_ft || val->type != JSMN_PRIMITIVE || !peq_tok_int(js, val, &v) || v != 0) graphic = 0; else have_ft = 1; }
+                        else if(out && peq_key_is(js, k, "frequency")){   /* V2.57 snapshot: any peaking frequency (0678 carries it) */
+                            if(have_fr || val->type != JSMN_PRIMITIVE || !peq_tok_int(js, val, &v) || v < MDB_PEQ_FREQ_MIN || v > MDB_PEQ_FREQ_MAX) graphic = 0;
+                            else { have_fr = 1; row.freq[band] = (int)v; }
+                        }
                         else if(peq_key_is(js, k, "frequency")){ if(have_fr || val->type != JSMN_PRIMITIVE || !peq_tok_int(js, val, &v) || v != GFREQ[band]) graphic = 0; else have_fr = 1; }
+                        else if(out && peq_key_is(js, k, "qValue")){   /* V2.57 snapshot: any Q the 0678 band command can carry */
+                            long qh;
+                            if(have_q || val->type != JSMN_STRING || !peq_parse_hundredths(js + val->start, js + val->end, &qh) ||
+                               qh < MDB_PEQ_Q100_MIN || qh > MDB_PEQ_Q100_MAX) graphic = 0;
+                            else { have_q = 1; row.q100[band] = (int)qh; }
+                        }
                         else if(peq_key_is(js, k, "qValue")){
                             int len = val->end - val->start;
                             int stock_q = len == 3 && !strncmp(js + val->start, "0.7", 3);
-                            if(out && len == 4 && (!strncmp(js + val->start, "0.70", 4) || !strncmp(js + val->start, "0.71", 4))) stock_q = 1;
                             if(have_q || val->type != JSMN_STRING || !stock_q) graphic = 0;
-                            else { have_q = 1; memcpy(row.q[band], js + val->start, len); }
+                            else have_q = 1;
+                        }
+                        else if(out && peq_key_is(js, k, "gain")){   /* V2.57 snapshot: tenths */
+                            long gt;
+                            if(have_g || val->type != JSMN_STRING || !peq_parse_tenths(js + val->start, js + val->end, &gt) || gt < -120 || gt > 120) graphic = 0;
+                            else { have_g = 1; row.gains[band] = (int)gt; }
                         }
                         else if(peq_key_is(js, k, "gain")){ if(have_g || val->type != JSMN_STRING || !peq_tok_int(js, val, &v) || v < -12 || v > 12) graphic = 0; else { have_g = 1; row.gains[band] = (int)v; } }
                         else if(out && peq_key_is(js, k, "position")){ if(have_pos || val->type != JSMN_PRIMITIVE || !peq_tok_int(js, val, &v) || v != band) graphic = 0; else have_pos = 1; }
@@ -3037,6 +3085,58 @@ static int peq_read_graphic(int style_preset, mdb_peq_snapshot *out){
     if(out && rc == SQLITE_DONE) return 0;
     if(out && graphic) *out = row;
     return graphic;
+}
+/* mdb_get_peq in TENTHS of a dB (display of any stock curve, read-only). Same return values. */
+int mdb_get_peq_tenths(int style_preset, int *master_out, int *gains_out){
+    if(gains_out) for(int i=0;i<10;i++) gains_out[i]=0;
+    if(master_out) *master_out=0;
+    sqlite3 *d = db(); if(!d) return -1;
+    sqlite3_stmt *st;
+    if(sqlite3_prepare_v2(d, "SELECT MASTER_GAIN, PARAMS_JSON FROM PEQ WHERE STYLE_PRESET=?;", -1, &st, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_int(st, 1, style_preset);
+    int found = 0, rc = sqlite3_step(st);
+    if(rc == SQLITE_ROW){
+        found = 1;
+        double m = sqlite3_column_double(st, 0);
+        if(master_out) *master_out = (int)(m * 10 + (m < 0 ? -0.5 : 0.5));
+        const char *js = (const char*)sqlite3_column_text(st, 1);
+        if(gains_out && js){
+            int n=0; const char *p=js;
+            while(n<10 && (p=strstr(p, "\"gain\"")) != NULL){
+                p += 6;
+                while(*p==':'||*p==' '||*p=='"') p++;
+                int neg=0; if(*p=='-'){ neg=1; p++; }
+                long g=0; while(*p>='0'&&*p<='9' && g<100000){ g=g*10+(*p-'0'); p++; }
+                g *= 10;
+                if(*p=='.' && p[1]>='0' && p[1]<='9'){ int r = p[1]-'0'; g += r; if(p[2]>='5' && p[2]<='9') g++; }
+                gains_out[n++] = (int)(neg ? -g : g);
+            }
+        }
+    }
+    sqlite3_finalize(st);
+    if(!found && rc != SQLITE_DONE) return -1;
+    return found;
+}
+int mdb_peq_name(int slot, char *out, int n){
+    if(!out || n < 1) return -1;
+    out[0] = 0;
+    sqlite3 *d = db(); if(!d) return -1;
+    sqlite3_stmt *st;
+    if(sqlite3_prepare_v2(d, "SELECT STYLE_NAME FROM PEQ WHERE STYLE_PRESET=?;", -1, &st, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_int(st, 1, slot);
+    int rc = sqlite3_step(st);
+    if(rc == SQLITE_ROW){ const char *t = (const char *)sqlite3_column_text(st, 0); snprintf(out, (size_t)n, "%s", t ? t : ""); }
+    sqlite3_finalize(st);
+    return rc == SQLITE_ROW || rc == SQLITE_DONE ? 1 : -1;
+}
+int mdb_peq_set_name(int slot, const char *name){
+    sqlite3 *d = db(); if(!d) return 0;
+    sqlite3_stmt *st;
+    if(sqlite3_prepare_v2(d, "UPDATE PEQ SET STYLE_NAME=? WHERE STYLE_PRESET=?;", -1, &st, NULL) != SQLITE_OK) return 0;
+    sqlite3_bind_text(st, 1, name ? name : "", -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 2, slot);
+    int rc = sqlite3_step(st); sqlite3_finalize(st);
+    return rc == SQLITE_DONE && sqlite3_changes(d) == 1;
 }
 int mdb_peq_is_graphic(int style_preset){ return peq_read_graphic(style_preset, NULL); }
 int mdb_get_peq_snapshot(int slot, mdb_peq_snapshot *out){ return peq_read_graphic(slot, out); }

@@ -109,9 +109,11 @@ lv_display_t *fbpan_create(const char *dev){
     fprintf(stderr,"fbpan: visible yoffset=%u off=%zu line=%u\n",
             f->vinfo.yoffset, f->visible_off, f->finfo.line_length);
 
-    /* PARTIAL mode: two small banded draw buffers (~60 rows) instead of two full
-     * 518KB frames - ~1MB less RAM and the renderer only touches dirty regions. */
-    #define FBPAN_BAND_ROWS 60
+    /* PARTIAL mode with full-height draw buffers: the renderer still touches only dirty regions, but each one is
+     * drawn completely before its single copy to the shown page. With 60-row bands a large update (the Home
+     * carousel moving, a page slide) reached the screen band by band over the whole render time, and fast motion
+     * showed pictures sliced between the old and the new frame. Costs ~0.8 MB more RAM than the bands. */
+    #define FBPAN_BAND_ROWS 360
     size_t bufsz = (size_t)f->vinfo.xres * FBPAN_BAND_ROWS * 4;
     uint8_t *b1 = aligned_alloc(64, bufsz);
     uint8_t *b2 = aligned_alloc(64, bufsz);

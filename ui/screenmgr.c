@@ -66,6 +66,8 @@ static int s_sp = 0;
 #define PUSH_MS 300   /* entrance (cubic ease-out: covers distance fast, settles gently) */
 #define POP_MS  240   /* exit faster than entrance - a premium-motion reflex */
 static int s_anim = 1;   /* slide transitions; disabled by /usr/data/anim_off */
+static lv_obj_t *s_slide;   /* the root that is sliding (or last slid): screen_sliding() asks LVGL if its slide runs */
+int screen_sliding(void){ return s_slide && lv_anim_get(s_slide, NULL) != NULL; }
 
 static lv_obj_t *screen_make_root(lv_obj_t *parent)
 {
@@ -239,7 +241,7 @@ static void transition(int from, int to, int dir)
     if (dir > 0) {                                  /* FORWARD: `nw` slides in over static `od` */
         s_scrim_panel = nw;
         if (od) { lv_obj_set_x(od, 0); lv_obj_clear_flag(od, LV_OBJ_FLAG_HIDDEN); }
-        if (s_scrim && od) {                        /* dim the covered screen: recedes into depth */
+        if (s_scrim && od && !theme_kit()->plain_slides) {   /* dim the covered screen: recedes into depth */
             lv_obj_set_style_opa(s_scrim, LV_OPA_TRANSP, 0);
             lv_obj_clear_flag(s_scrim, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(s_scrim);        /* scrim above od, below nw */
@@ -249,12 +251,13 @@ static void transition(int from, int to, int dir)
         lv_obj_clear_flag(nw, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(nw);                 /* incoming on top: gets input */
         s_push_hide = (od && from != to) ? from : -1;   /* hide the covered screen when the slide ends */
+        s_slide = nw;
         anim_page_slide(nw, SCR_W, 0, PUSH_MS, anim_done_push);
     } else {                                        /* BACK: `od` slides out, revealing static `nw` */
         s_scrim_panel = od;
         lv_obj_set_x(nw, 0);
         lv_obj_clear_flag(nw, LV_OBJ_FLAG_HIDDEN);
-        if (s_scrim) {                              /* revealed screen lifts out of depth */
+        if (s_scrim && !theme_kit()->plain_slides) {   /* revealed screen lifts out of depth */
             lv_obj_set_style_opa(s_scrim, 36, 0);
             lv_obj_clear_flag(s_scrim, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(s_scrim);        /* scrim above nw, below od */
@@ -264,6 +267,7 @@ static void transition(int from, int to, int dir)
             lv_obj_set_x(od, 0);
             lv_obj_clear_flag(od, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(od);             /* outgoing on top slides away to the right */
+            s_slide = od;
             anim_page_slide(od, 0, SCR_W, POP_MS, anim_done_hide);
         } else {
             lv_obj_move_foreground(nw);
