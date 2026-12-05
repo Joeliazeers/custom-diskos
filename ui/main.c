@@ -49,6 +49,7 @@
 #include "prof.h"
 #include "lvgl/src/drivers/evdev/lv_evdev.h"
 #include "config.h"
+#include "volcap.h"
 #include "lastfm.h"
 #include "scanner.h"
 #include "playstate.h"
@@ -2110,8 +2111,8 @@ int ui_pp_icon_playing(int real_playing){
  * 0715 + LEN(000C) + <level 4hex>).  The player maps this through the same
  * cs43131 gain path as the hardware vol keys. */
 int ui_set_volume(int vol){
-    if(vol < 0) vol = 0;
-    if(vol > VOL_MAX) vol = VOL_MAX;
+    /* the player caps only its own keys at MAX_VOL, not this absolute level: hold it to the user's Max Volume */
+    vol = vol_clamp(vol, vol_cap(cfg_get_int("max_vol", -1)));
     char f[16]; snprintf(f, sizeof f, "0715000C%04X", vol);
     int rc = ipc_send_cmd(f);
     fprintf(stderr,"set volume %d -> %s (rc=%d)\n", vol, f, rc); fflush(stderr);

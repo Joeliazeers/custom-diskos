@@ -20,6 +20,7 @@
 #include "books.h"
 #include "artcache.h"   /* persistent decoded-cover cache on SD */
 #include "config.h"
+#include "volcap.h"
 #include "i18n.h"
 #include "screens.h"
 #include "cast_ui.h"
@@ -3912,7 +3913,7 @@ static void vol_arc_cb(lv_event_t *e)
         if(receiver < 0) snprintf(b, sizeof b, "--");
         else snprintf(b, sizeof b, "%d%%", receiver);
     }
-    else snprintf(b, sizeof b, "%d/%d", v, VOL_MAX);
+    else snprintf(b, sizeof b, "%d/%d", v, (int)lv_arc_get_max_value(g_vol_arc));   /* the Max Volume cap */
     lv_label_set_text(g_vol_num, b);
     if(code == LV_EVENT_VALUE_CHANGED){
         if(lv_tick_elaps(g_vol_last_send) >= 120){
@@ -3993,8 +3994,10 @@ void ui_show_volume(int vol)
         g_vol_timer = lv_timer_create(vol_hide_cb, 1800, NULL);
         lv_timer_pause(g_vol_timer);
     }
-    if(vol < 0) vol = 0;
-    if(vol > VOL_MAX) vol = VOL_MAX;
+    /* the dial spans 0..the user's Max Volume, so a drag can never ask for more (the player would accept it) */
+    int cap = remote ? VOL_MAX : vol_cap(cfg_get_int("max_vol", -1));
+    if(lv_arc_get_max_value(g_vol_arc) != cap) lv_arc_set_range(g_vol_arc, 0, cap);
+    vol = vol_clamp(vol, cap);
     /* Don't yank the arc out from under an active finger drag: while the arc is
      * pressed, vol_arc_cb already tracks the live value, and a lagging a714 echo
      * would jump it back. Skip the programmatic value/number set in that case. */
@@ -4004,7 +4007,7 @@ void ui_show_volume(int vol)
         g_vol_suppress = 0;
         char b[12];
         if(remote){ if(receiver < 0) snprintf(b, sizeof b, "--"); else snprintf(b, sizeof b, "%d%%", receiver); }
-        else snprintf(b, sizeof b, "%d/%d", vol, VOL_MAX);
+        else snprintf(b, sizeof b, "%d/%d", vol, cap);
         lv_label_set_text(g_vol_num, b);
     }
     lv_obj_remove_flag(g_vol_panel, LV_OBJ_FLAG_HIDDEN);

@@ -21,8 +21,11 @@ argb_resample_test: ../argb_resample.c argb_resample_test.c ../argb_resample.h
 np_time_test: ../np_time.c np_time_test.c ../np_time.h
 	$(CC) $(CFLAGS) -I.. ../np_time.c np_time_test.c -o $@
 
+volcap_test: ../volcap.c volcap_test.c ../volcap.h
+	$(CC) $(CFLAGS) -I.. ../volcap.c volcap_test.c -o $@
+
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -30,6 +33,8 @@ run: config_test playstate_test argb_resample_test np_time_test
 	./argb_resample_test
 	@echo "--- np_time ---"
 	./np_time_test
+	@echo "--- volcap ---"
+	./volcap_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test volcap_test
