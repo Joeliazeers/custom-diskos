@@ -17,6 +17,8 @@
 #include "argb_resample.h"
 #include "np_time.h"
 #include "i18n.h"
+#include "cover_backdrop.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -298,7 +300,7 @@ static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv
 #define NP_SPIN_MS_PER_REV 24000
 #define NP_CONTROLS_MS     5000
 static lv_obj_t *g_np_root, *g_np_cover_img, *g_np_ctrl, *g_np_dim, *g_np_elapsed, *g_np_remain, *g_np_pill, *g_np_pill_lbl,
-                *g_np_ring, *g_np_time;
+                *g_np_ring, *g_np_time, *g_np_title, *g_np_artist;
 static int32_t g_np_turn;            /* the live finger turn added to the spin (tenths of a degree) */
 static int32_t g_np_ref; static int g_np_fwd = 1;   /* the pill arrow: last settled turn and its direction */
 /* The play key's tap: the spin follows it at once. diskOS learns a pause only when the position stops moving
@@ -414,6 +416,7 @@ static void stock_np(const np_parts_t *p){
     ui_np_seek_jog(1);
     g_np_root = p->root; g_np_cover_img = p->cover_img;
     g_np_elapsed = p->elapsed; g_np_remain = p->remain; g_np_ring = p->ring;
+    g_np_title = p->title; g_np_artist = p->artist;
     lv_obj_set_style_bg_color(p->root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
 
@@ -643,9 +646,129 @@ static void stock_vol_value(const vol_parts_t *p, int vol, int cap, int remote, 
     lv_label_set_text(p->num, b);
 }
 
+/* ---- Lyrics page (L1): the cover blurred and darkened behind, "title · artist" small at the top, the sung line large
+ * and white in the middle with the others fading by distance, and the progress ring at the edge. The blur is made
+ * once per cover on a short-lived thread (cover_backdrop) from a copy of ui.c's 148 px cover. */
+#define LY_COVER 148
+static lv_obj_t *g_ly_root, *g_ly_bg, *g_ly_top, *g_ly_ring;
+static lv_image_dsc_t g_ly_dsc;
+static uint8_t *g_ly_px;                 /* the pixels g_ly_dsc shows (UI thread) */
+static unsigned g_ly_want; static int g_ly_asked, g_ly_busy;   /* the cover generation asked for; a worker running */
+static pthread_mutex_t g_ly_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t *g_ly_done; static unsigned g_ly_done_gen; static int g_ly_done_set;   /* a finished blur (guarded) */
+typedef struct { uint8_t *copy; unsigned gen; } ly_job_t;
+
+static void *ly_blur_thread(void *arg){
+    ly_job_t *j = arg;
+    uint8_t *px = cover_backdrop(j->copy, LY_COVER, LY_COVER, LY_COVER * 4, 360);
+    free(j->copy);
+    pthread_mutex_lock(&g_ly_mu);
+    free(g_ly_done); g_ly_done = px; g_ly_done_gen = j->gen; g_ly_done_set = 1;
+    pthread_mutex_unlock(&g_ly_mu);
+    free(j);
+    return NULL;
+}
+static void ly_show_px(uint8_t *px){
+    if(g_ly_px){ lv_image_cache_drop(&g_ly_dsc); free(g_ly_px); }
+    g_ly_px = px;
+    if(!px){ lv_obj_add_flag(g_ly_bg, LV_OBJ_FLAG_HIDDEN); return; }   /* no cover: the plain dark page */
+    memset(&g_ly_dsc, 0, sizeof g_ly_dsc);
+    g_ly_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_ly_dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    g_ly_dsc.header.w = 360; g_ly_dsc.header.h = 360; g_ly_dsc.header.stride = 360 * 4;
+    g_ly_dsc.data = px; g_ly_dsc.data_size = 360 * 360 * 4;
+    lv_image_set_src(g_ly_bg, &g_ly_dsc);
+    lv_obj_remove_flag(g_ly_bg, LV_OBJ_FLAG_HIDDEN);
+}
+static void stock_lyrics_tick(void){
+    if(!g_ly_root || !lv_obj_is_valid(g_ly_root)) return;
+    /* the backdrop: one blur per cover; a newer cover waits for the running one, then starts */
+    pthread_mutex_lock(&g_ly_mu);
+    uint8_t *done = NULL; unsigned done_gen = 0; int got = g_ly_done_set;
+    if(got){ done = g_ly_done; done_gen = g_ly_done_gen; g_ly_done = NULL; g_ly_done_set = 0; }
+    pthread_mutex_unlock(&g_ly_mu);
+    if(got){
+        g_ly_busy = 0;
+        if(done_gen == g_ly_want) ly_show_px(done); else free(done);
+    }
+    unsigned gen = ui_cover_gen();
+    if(!g_ly_busy && (!g_ly_asked || gen != g_ly_want)){
+        g_ly_want = gen; g_ly_asked = 1;
+        uint8_t *copy = malloc(LY_COVER * LY_COVER * 4);
+        ly_job_t *j = copy ? malloc(sizeof *j) : NULL;
+        if(j && ui_cover_copy(copy) == 0){
+            j->copy = copy; j->gen = gen;
+            pthread_t th;
+            if(pthread_create(&th, NULL, ly_blur_thread, j) == 0){ pthread_detach(th); g_ly_busy = 1; }
+            else { free(copy); free(j); }
+        } else { free(copy); free(j); ly_show_px(NULL); }
+    }
+    /* "title · artist", as Now Playing shows them */
+    if(g_np_title && g_np_artist && lv_obj_is_valid(g_np_title)){
+        const char *t = lv_label_get_text(g_np_title), *a = lv_label_get_text(g_np_artist);
+        char line[400];
+        if(a && a[0]) snprintf(line, sizeof line, "%s \xC2\xB7 %s", t, a); else snprintf(line, sizeof line, "%s", t);
+        if(strcmp(lv_label_get_text(g_ly_top), line)) lv_label_set_text(g_ly_top, line);
+    }
+    int v = ui_np_progress();
+    if(lv_arc_get_value(g_ly_ring) != v) lv_arc_set_value(g_ly_ring, v);
+}
+static void stock_lyrics(const lyrics_parts_t *p){
+    g_ly_root = p->root;
+    if(g_ly_px){ lv_image_cache_drop(&g_ly_dsc); free(g_ly_px); g_ly_px = NULL; }   /* a rebuilt page: the old image went */
+    g_ly_asked = 0;
+    g_ly_bg = lv_image_create(p->root);
+    lv_obj_set_size(g_ly_bg, 360, 360);
+    lv_obj_set_pos(g_ly_bg, 0, 0);
+    lv_obj_add_flag(g_ly_bg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(g_ly_bg, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_to_index(g_ly_bg, 0);
+    kit_keep(g_ly_bg);
+
+    g_ly_ring = lv_arc_create(p->root);
+    lv_obj_set_size(g_ly_ring, 332, 332);
+    lv_obj_center(g_ly_ring);
+    lv_arc_set_rotation(g_ly_ring, 127);
+    lv_arc_set_bg_angles(g_ly_ring, 0, 286);
+    lv_arc_set_range(g_ly_ring, 0, 1000);
+    lv_obj_set_style_arc_width(g_ly_ring, 5, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(g_ly_ring, 5, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(g_ly_ring, TC(ON_ACCENT), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(g_ly_ring, LV_OPA_20, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(g_ly_ring, TC(ON_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(g_ly_ring, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(g_ly_ring, 0, LV_PART_KNOB);
+    lv_obj_remove_flag(g_ly_ring, LV_OBJ_FLAG_CLICKABLE);   /* display only */
+    kit_keep(g_ly_ring);
+
+    g_ly_top = lv_label_create(p->root);
+    lv_obj_set_width(g_ly_top, 200);
+    lv_label_set_long_mode(g_ly_top, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(g_ly_top, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(g_ly_top, TF(UI_14), 0);
+    lv_obj_set_style_text_color(g_ly_top, TC(TEXT_SECONDARY), 0);
+    lv_obj_align(g_ly_top, LV_ALIGN_TOP_MID, 0, 34);
+    lv_label_set_text(g_ly_top, "");
+    kit_keep(g_ly_top);
+
+    lv_obj_set_pos(p->scroll, 50, 64);
+    lv_obj_set_size(p->scroll, 260, 232);
+    lv_obj_set_width(p->lines, 260);
+    lv_obj_set_width(p->text, 260);
+    lv_obj_set_style_text_color(p->text, TC(TEXT_SECONDARY), 0);
+}
+static void stock_lyrics_line(lv_obj_t *line, int dist){
+    lv_obj_set_style_text_font(line, dist == 0 ? TF(USER_20) : TF(USER_16), 0);
+    lv_obj_set_style_text_color(line, dist == 0 ? TC(TEXT_PRIMARY) : dist == 1 ? TC(TEXT_SECONDARY) : TC(TEXT_MUTED), 0);
+    lv_obj_set_style_text_opa(line, dist >= 3 ? LV_OPA_40 : LV_OPA_COVER, 0);
+}
+
 const theme_kit_t theme_kit_stock = {
     .id = "stock",
-    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1, .vol_full = 1,
+    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1, .vol_full = 1, .lyrics_bare = 1,
+    .lyrics = stock_lyrics,
+    .lyrics_line = stock_lyrics_line,
+    .lyrics_tick = stock_lyrics_tick,
     .volume = stock_volume,
     .vol_value = stock_vol_value,
     .header = stock_header,

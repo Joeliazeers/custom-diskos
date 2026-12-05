@@ -320,6 +320,8 @@ static void start_fetch(void)
 }
 
 /* block-text mode: one label (status messages, untimed lyrics) */
+/* the text width: the scroller's (280 by default; a theme may narrow the page to keep lines inside the circle) */
+static int ly_width(void){ return g_scroll ? (int)lv_obj_get_style_width(g_scroll, 0) : 280; }
 static void show_text(const char *txt, int message)
 {
     g_nll = 0; g_lcur = -2;
@@ -328,7 +330,7 @@ static void show_text(const char *txt, int message)
         lv_obj_set_style_translate_y(g_text, 0, 0);
         if(message) theme_kit()->empty_state(KIT_EMPTY_LYRICS, g_text);
         else {
-            lv_obj_set_width(g_text, 280);
+            lv_obj_set_width(g_text, ly_width());
             lv_obj_set_style_pad_all(g_text, 0, 0);   /* a message style may have padded it */
             lv_obj_set_style_translate_x(g_text, 0, 0);
             lv_obj_set_style_text_align(g_text, LV_TEXT_ALIGN_CENTER, 0);
@@ -353,12 +355,13 @@ static int show_timed(const char *lrc)
     lv_obj_clean(g_lines_box);
     for(int i = 0; i < n; i++){
         lv_obj_t *l = lv_label_create(g_lines_box);
-        lv_obj_set_width(l, 280);
+        lv_obj_set_width(l, ly_width());
         lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(l, TF(USER_16), 0);
         lv_obj_set_style_text_color(l, TC(TEXT_MUTED), 0);
         lv_label_set_text(l, g_ltext[g_ll[i].text] ? g_ltext + g_ll[i].text : " ");   /* an empty timed line is a pause */
+        if(theme_kit()->lyrics_line) theme_kit()->lyrics_line(l, 5);
     }
     g_nll = n; g_lcur = -2; g_holding = 0; g_scroll_target = -1;
     if(g_text) lv_obj_add_flag(g_text, LV_OBJ_FLAG_HIDDEN);
@@ -391,9 +394,21 @@ static void lyrics_follow(void)
     if(!g_nll || !g_lines_box) return;
     int idx = lrc_index_at(g_ll, g_nll, lyrics_position());
     if(idx != g_lcur){
-        if(g_lcur >= 0 && g_lcur < g_nll) lv_obj_set_style_text_color(lv_obj_get_child(g_lines_box, g_lcur), TC(TEXT_MUTED), 0);
-        g_lcur = idx;
-        if(idx >= 0) lv_obj_set_style_text_color(lv_obj_get_child(g_lines_box, idx), TC(TEXT_LYRICS), 0);
+        void (*style)(lv_obj_t *, int) = theme_kit()->lyrics_line;
+        if(style){
+            /* a theme fades by distance: restyle the old window back to far, then the new one (current +-4) */
+            for(int pass = 0; pass < 2; pass++){
+                int c = pass ? idx : g_lcur;
+                if(c < 0) continue;
+                for(int i = c - 4; i <= c + 4; i++)
+                    if(i >= 0 && i < g_nll) style(lv_obj_get_child(g_lines_box, i), pass ? (i > c ? i - c : c - i) : 5);
+            }
+            g_lcur = idx;
+        } else {
+            if(g_lcur >= 0 && g_lcur < g_nll) lv_obj_set_style_text_color(lv_obj_get_child(g_lines_box, g_lcur), TC(TEXT_MUTED), 0);
+            g_lcur = idx;
+            if(idx >= 0) lv_obj_set_style_text_color(lv_obj_get_child(g_lines_box, idx), TC(TEXT_LYRICS), 0);
+        }
     }
     if(g_lcur < 0) return;
     if(g_holding && (int32_t)(lv_tick_get() - g_hold_until) < 0) return;   /* the user is reading elsewhere */
@@ -579,6 +594,7 @@ void lyrics_poll(lv_timer_t *t)
         lyrics_commit_title(&st);
     }
     int on = screen_current() == SCR_LYRICS;
+    if(on && theme_kit()->lyrics_tick) theme_kit()->lyrics_tick();
     if(t) lv_timer_set_period(t, (on && g_nll) ? 200 : 500);   /* follow timed lines closely only while they show */
     if(on) lyrics_follow();
     int ready = 0, inflight, phase; unsigned done = 0;
@@ -615,7 +631,7 @@ void lyrics_create(lv_obj_t *root)
     lv_obj_set_style_bg_color(root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
 
-    ui_header(root, "Lyrics");   /* shared standard header */
+    if(!theme_kit()->lyrics_bare) ui_header(root, "Lyrics");   /* shared standard header */
 
     g_scroll = lv_obj_create(root);
     lv_obj_remove_style_all(g_scroll);
@@ -646,4 +662,5 @@ void lyrics_create(lv_obj_t *root)
     g_nll = 0; g_lcur = -2;
     lv_obj_add_event_cb(g_scroll, scroll_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(g_scroll, scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
+    if(theme_kit()->lyrics){ lyrics_parts_t p = { root, g_scroll, g_text, g_lines_box }; theme_kit()->lyrics(&p); }
 }

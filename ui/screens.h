@@ -86,6 +86,7 @@ const lv_image_dsc_t *sharp_cover_turned(int32_t tenths);   /* Stock NP: the sha
 void ui_np_seek_jog(int on);          /* theme: hold-and-turn seek anywhere on the cover */
 int  ui_np_scrubbing(void);           /* 1 while a seek drag is live */
 int  ui_np_jog(int32_t *turned, long *target_ms, long *span_ms);   /* 1 while a jog turn is live */
+int  ui_np_progress(void);  /* the ring's position, 0..1000 (what Now Playing shows) */
 long ui_np_span_ms(void);   /* length of the ring's window in ms (a book's chapter, else the track); 0 = unknown */
 void ui_trace(const char *what);     /* "TR <ms> <what>" in the log: timing of user-visible events (main.c) */
 int  screen_sliding(void);

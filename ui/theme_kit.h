@@ -145,6 +145,10 @@ void kit_cursor_host_phase(int on);
  * name (two lines, ui.c fills it). */
 typedef struct { lv_obj_t *panel, *arc, *speaker, *num, *of, *target; } vol_parts_t;
 
+/* The lyrics page (lyrics.c). CORE: scroll (manual scrolling + the hold), text (plain lyrics and messages), lines (one
+ * label per timed line, current one kept in the middle). */
+typedef struct { lv_obj_t *root, *scroll, *text, *lines; } lyrics_parts_t;
+
 /* ---- the kit: component builders. NULL entries fall back to Default's. ---- */
 typedef struct theme_kit {
     const char *id;
@@ -183,6 +187,11 @@ typedef struct theme_kit {
     void (*volume)(const vol_parts_t *p);     /* the volume dial's layout, once after ui.c builds it */
     void (*vol_value)(const vol_parts_t *p, int vol, int cap, int remote, int receiver);   /* each level shown: the
                                                * theme writes num / of (receiver < 0 = unknown; remote = a cast target) */
+    void (*lyrics)(const lyrics_parts_t *p);  /* the lyrics page's layout, once after lyrics_create */
+    void (*lyrics_line)(lv_obj_t *line, int dist);   /* style one timed line: dist = |its index - the current one|
+                                               * (0 = current), 5 = far / not near the current one */
+    void (*lyrics_tick)(void);                /* each lyrics poll while the page shows (backdrop, title, ring) */
+    int lyrics_bare;                          /* 1 = the lyrics page has no shared header (the theme draws its own top) */
     int vol_full;                             /* 1 = the dial's panel covers the screen: a press off the ring closes it and
                                                * never reaches the screen beneath (ui_volume_hit owns the whole gesture) */
     int plain_slides;                         /* 1 = page slides without the depth scrim: the screen beneath is not redrawn
