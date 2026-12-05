@@ -16,6 +16,7 @@
 #include "custom_saver_apply.h"
 #include "argb_resample.h"
 #include "np_time.h"
+#include "i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -585,9 +586,68 @@ static void stock_cover_state(lv_obj_t *cover, lv_obj_t *note, int show, int loa
     if(show) lv_obj_align(note, LV_ALIGN_CENTER, 0, -100);   /* above the controls, where the art's centre would be */
 }
 
+/* ---- Volume (V1): the whole screen dims; the level is a thick white horseshoe at the edge (the progress ring's
+ * shape), the number large in the middle with "of <Max Volume>" under it. ui.c keeps the drag, the cap and the
+ * auto-hide; vol_full makes a press off the ring only close the dial. */
+#define VOL_RING_D   340
+#define VOL_RING_W   8
+static void stock_volume(const vol_parts_t *p){
+    lv_obj_set_size(p->panel, 360, 360);
+    lv_obj_center(p->panel);
+    lv_obj_set_style_bg_color(p->panel, TC(SCRIM), 0);
+    lv_obj_set_style_bg_opa(p->panel, LV_OPA_60, 0);
+    lv_obj_set_style_radius(p->panel, LV_RADIUS_CIRCLE, 0);   /* darker towards the edge, as on Now Playing */
+    lv_obj_set_style_border_color(p->panel, TC(SCRIM), 0);
+    lv_obj_set_style_border_width(p->panel, 44, 0);
+    lv_obj_set_style_border_opa(p->panel, LV_OPA_50, 0);
+
+    lv_obj_set_size(p->arc, VOL_RING_D, VOL_RING_D);
+    lv_obj_center(p->arc);
+    lv_arc_set_rotation(p->arc, 127);                 /* ui.c's ARC_ROT / ARC_SWEEP: open at the bottom */
+    lv_arc_set_bg_angles(p->arc, 0, 286);
+    lv_obj_set_style_arc_width(p->arc, VOL_RING_W, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(p->arc, VOL_RING_W, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(p->arc, TC(ON_ACCENT), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(p->arc, LV_OPA_20, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(p->arc, TC(ON_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(p->arc, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(p->arc, true, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(p->arc, TC(ON_ACCENT), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(p->arc, 3, LV_PART_KNOB);   /* knob = ring width + 2*3 = 14 px */
+    lv_obj_set_ext_click_area(p->arc, 22);              /* the press band: about 30 px in from the edge */
+    lv_obj_add_flag(p->arc, LV_OBJ_FLAG_ADV_HITTEST);   /* only the band and the drawn sweep are the arc's: without it the
+                                                         * arc owns its whole square and a tap inside never reaches the panel */
+
+    lv_obj_align(p->speaker, LV_ALIGN_CENTER, 0, -46);
+    lv_obj_set_style_text_font(p->speaker, TF(UI_16), 0);
+    lv_obj_set_style_text_color(p->speaker, TC(TEXT_SECONDARY), 0);
+    lv_obj_align(p->num, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_text_font(p->num, TF(UI_40), 0);
+    lv_obj_set_style_text_color(p->num, TC(TEXT_PRIMARY), 0);
+    lv_obj_align(p->of, LV_ALIGN_CENTER, 0, 36);
+    lv_obj_set_style_text_font(p->of, TF(UI_16), 0);
+    lv_obj_set_style_text_color(p->of, TC(TEXT_SECONDARY), 0);
+    lv_obj_align(p->target, LV_ALIGN_CENTER, 0, 70);
+}
+static void stock_vol_value(const vol_parts_t *p, int vol, int cap, int remote, int receiver){
+    char b[16];
+    if(remote){
+        if(receiver < 0) snprintf(b, sizeof b, "--"); else snprintf(b, sizeof b, "%d%%", receiver);
+        lv_obj_add_flag(p->of, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        snprintf(b, sizeof b, "%d", vol);
+        char of[24]; snprintf(of, sizeof of, "%s %d", tr("of"), cap);
+        lv_label_set_text(p->of, of);
+        lv_obj_remove_flag(p->of, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_label_set_text(p->num, b);
+}
+
 const theme_kit_t theme_kit_stock = {
     .id = "stock",
-    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1,
+    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1, .vol_full = 1,
+    .volume = stock_volume,
+    .vol_value = stock_vol_value,
     .header = stock_header,
     .style = stock_style,
     .home = stock_home,

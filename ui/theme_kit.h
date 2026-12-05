@@ -140,6 +140,11 @@ int kit_cursor_host_on(void);
 void kit_cursor_host_phase(int on);
 #endif
 
+/* The volume dial (ui.c, on the top layer). CORE: the arc (drag sets the level; ui.c keeps the Max Volume cap and the
+ * throttle). num = the level, of = a second line ui.c creates hidden ("of 90" in Stock), target = the cast target's
+ * name (two lines, ui.c fills it). */
+typedef struct { lv_obj_t *panel, *arc, *speaker, *num, *of, *target; } vol_parts_t;
+
 /* ---- the kit: component builders. NULL entries fall back to Default's. ---- */
 typedef struct theme_kit {
     const char *id;
@@ -175,6 +180,11 @@ typedef struct theme_kit {
     int beam_is_queue;                        /* 1 = the Beam key opens Up Next instead of the cast picker */
     int fav_is_addpl;                         /* 1 = the heart key is "Add to Playlist" (favourites stay in Options) */
     int mode_quiet;                           /* 1 = changing the play order shows no toast (the key's icon tells it) */
+    void (*volume)(const vol_parts_t *p);     /* the volume dial's layout, once after ui.c builds it */
+    void (*vol_value)(const vol_parts_t *p, int vol, int cap, int remote, int receiver);   /* each level shown: the
+                                               * theme writes num / of (receiver < 0 = unknown; remote = a cast target) */
+    int vol_full;                             /* 1 = the dial's panel covers the screen: a press off the ring closes it and
+                                               * never reaches the screen beneath (ui_volume_hit owns the whole gesture) */
     int plain_slides;                         /* 1 = page slides without the depth scrim: the screen beneath is not redrawn
                                                * on every frame (stock: its full-screen cover made each slide stutter) */
 } theme_kit_t;

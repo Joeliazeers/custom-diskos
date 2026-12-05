@@ -3900,8 +3900,25 @@ static lv_obj_t *g_vol_panel, *g_vol_arc, *g_vol_num;
 static lv_timer_t *g_vol_timer;
 static int g_vol_suppress;   /* 1 while we set the arc programmatically (no echo loop) */
 static uint32_t g_vol_last_send;  /* throttle: tick of the last 0715 we sent */
-static lv_obj_t *g_vol_target;
-static int g_vol_pending;         /* 1 if a value changed but was throttled (commit on release) */
+static lv_obj_t *g_vol_target, *g_vol_spk, *g_vol_of;
+static int g_vol_pending;
+static vol_parts_t vol_parts(void){
+    vol_parts_t p = { g_vol_panel, g_vol_arc, g_vol_spk, g_vol_num, g_vol_of, g_vol_target };
+    return p;
+}
+/* the level text: the theme's when it writes it, else "49/90" (local) / "73%" or "--" (cast target) */
+static void vol_num_show(int vol, int cap, int remote, int receiver){
+    if(theme_kit()->vol_value){ vol_parts_t p = vol_parts(); theme_kit()->vol_value(&p, vol, cap, remote, receiver); return; }
+    char b[12];
+    if(remote){ if(receiver < 0) snprintf(b, sizeof b, "--"); else snprintf(b, sizeof b, "%d%%", receiver); }
+    else snprintf(b, sizeof b, "%d/%d", vol, cap);
+    lv_label_set_text(g_vol_num, b);
+}
+static void vol_hide_cb(lv_timer_t *t);
+static void vol_panel_click_cb(lv_event_t *e){
+    /* vol_full: a tap off the ring only closes the dial (the panel's own click; the arc's presses are the arc's) */
+    if(lv_event_get_target(e) == g_vol_panel && g_vol_timer) vol_hide_cb(g_vol_timer);
+}         /* 1 if a value changed but was throttled (commit on release) */
 static void vol_hide_cb(lv_timer_t *t){
     if(g_vol_panel) lv_obj_add_flag(g_vol_panel, LV_OBJ_FLAG_HIDDEN);
     lv_timer_pause(t);
@@ -3915,15 +3932,8 @@ static void vol_arc_cb(lv_event_t *e)
     lv_event_code_t code = lv_event_get_code(e);
     if(g_vol_suppress) return;                       /* programmatic update, ignore */
     int v = lv_arc_get_value(g_vol_arc);
-    char b[12];
     int remote = playback_source() != PB_SRC_LOCAL;
-    if(remote){
-        int receiver = ui_beam_volume();
-        if(receiver < 0) snprintf(b, sizeof b, "--");
-        else snprintf(b, sizeof b, "%d%%", receiver);
-    }
-    else snprintf(b, sizeof b, "%d/%d", v, (int)lv_arc_get_max_value(g_vol_arc));   /* the Max Volume cap */
-    lv_label_set_text(g_vol_num, b);
+    vol_num_show(v, (int)lv_arc_get_max_value(g_vol_arc), remote, remote ? ui_beam_volume() : -1);   /* the cap */
     if(code == LV_EVENT_VALUE_CHANGED){
         if(lv_tick_elaps(g_vol_last_send) >= 120){
             if(playback_volume(v, ui_set_volume) < 0 && remote) ui_toast("Receiver volume is unavailable");
@@ -3976,10 +3986,10 @@ void ui_show_volume(int vol)
         lv_obj_add_event_cb(g_vol_arc, vol_arc_cb, LV_EVENT_RELEASED, NULL);
         lv_obj_add_event_cb(g_vol_arc, vol_arc_cb, LV_EVENT_PRESS_LOST, NULL);
 
-        lv_obj_t *spk = lv_label_create(g_vol_panel);
-        lv_label_set_text(spk, LV_SYMBOL_VOLUME_MAX);
-        lv_obj_align(spk, LV_ALIGN_CENTER, 0, -22);
-        lv_obj_set_style_text_color(spk, TC(TEXT_SECONDARY), LV_PART_MAIN);
+        g_vol_spk = lv_label_create(g_vol_panel);
+        lv_label_set_text(g_vol_spk, LV_SYMBOL_VOLUME_MAX);
+        lv_obj_align(g_vol_spk, LV_ALIGN_CENTER, 0, -22);
+        lv_obj_set_style_text_color(g_vol_spk, TC(TEXT_SECONDARY), LV_PART_MAIN);
 
         g_vol_num = lv_label_create(g_vol_panel);
         lv_obj_align(g_vol_num, LV_ALIGN_CENTER, 0, 10);
@@ -4000,8 +4010,17 @@ void ui_show_volume(int vol)
         lv_obj_align(g_vol_target, LV_ALIGN_CENTER, 0, 48);
         kit_keep(g_vol_target);   /* keep the measured face and line spacing in every theme */
 
+        g_vol_of = lv_label_create(g_vol_panel);   /* a theme's second line under the level; hidden unless it shows it */
+        lv_label_set_text(g_vol_of, "");
+        lv_obj_add_flag(g_vol_of, LV_OBJ_FLAG_HIDDEN);
+
         g_vol_timer = lv_timer_create(vol_hide_cb, 1800, NULL);
         lv_timer_pause(g_vol_timer);
+        if(theme_kit()->vol_full){
+            lv_obj_add_flag(g_vol_panel, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(g_vol_panel, vol_panel_click_cb, LV_EVENT_CLICKED, NULL);
+        }
+        if(theme_kit()->volume){ vol_parts_t p = vol_parts(); theme_kit()->volume(&p); }
     }
     /* the dial spans 0..the user's Max Volume, so a drag can never ask for more (the player would accept it) */
     int cap = remote ? VOL_MAX : vol_cap(cfg_get_int("max_vol", -1));
@@ -4014,10 +4033,7 @@ void ui_show_volume(int vol)
         g_vol_suppress = 1;
         lv_arc_set_value(g_vol_arc, vol);
         g_vol_suppress = 0;
-        char b[12];
-        if(remote){ if(receiver < 0) snprintf(b, sizeof b, "--"); else snprintf(b, sizeof b, "%d%%", receiver); }
-        else snprintf(b, sizeof b, "%d/%d", vol, cap);
-        lv_label_set_text(g_vol_num, b);
+        vol_num_show(vol, cap, remote, receiver);
     }
     lv_obj_remove_flag(g_vol_panel, LV_OBJ_FLAG_HIDDEN);
     const char *target = remote ? (receiver < 0 ? tr("Volume unavailable") : ui_cast_device()) : "";
