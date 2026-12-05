@@ -400,19 +400,24 @@ static void nphub_populate(void){
     }
     track_state_t raw, st; ipc_get_state(&raw); playback_display_state(&st, &raw);   /* 15b: the Cast track never gets the book menu */
     int book = st.path[0] && ui_view_is_book(st.path);
+    int lean = theme_kit()->hub_lean;
     beam_row(g_hub_list);
     if(book){
         /* navigate, understand the book, then the rest - the order the listener reaches for most first */
         menu_row(g_hub_list, "Chapters",        hub_chapters_cb, NULL);
         menu_row(g_hub_list, "Book details",    ctx_info_cb,     NULL);   /* Song Info screen, relabelled for books */
-        menu_row(g_hub_list, "Equalizer",       hub_eq_cb,       NULL);
-        menu_row(g_hub_list, "Full-screen Art", hub_fsart_cb,    NULL);
+        if(!lean){
+            menu_row(g_hub_list, "Equalizer",       hub_eq_cb,       NULL);
+            menu_row(g_hub_list, "Full-screen Art", hub_fsart_cb,    NULL);
+        }
     } else {
-        menu_row(g_hub_list, "Up Next",         hub_upnext_cb, NULL);
-        menu_row(g_hub_list, "Full-screen Art", hub_fsart_cb,  NULL);
-        menu_row(g_hub_list, "Equalizer",       hub_eq_cb,     NULL);
+        if(!lean){
+            menu_row(g_hub_list, "Up Next",         hub_upnext_cb, NULL);
+            menu_row(g_hub_list, "Full-screen Art", hub_fsart_cb,  NULL);
+            menu_row(g_hub_list, "Equalizer",       hub_eq_cb,     NULL);
+        }
         menu_row(g_hub_list, "Song Info",       ctx_info_cb,   NULL);
-        menu_row(g_hub_list, "Lyrics",          ctx_lyrics_cb, NULL);
+        if(!lean) menu_row(g_hub_list, "Lyrics", ctx_lyrics_cb, NULL);
         menu_row(g_hub_list, "Go to Album",     ctx_album_cb,  NULL);
         menu_row(g_hub_list, "Go to Artist",    ctx_artist_cb, NULL);
         menu_row(g_hub_list, "Add to Playlist", ctx_addpl_cb,  NULL);
