@@ -18,6 +18,7 @@
 #include "np_time.h"
 #include "i18n.h"
 #include "cover_backdrop.h"
+#include "genbox.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,7 +361,7 @@ static void np_lyr_refresh(void){
         lv_obj_set_width(g_np_lyr_lbl, sz.x < 196 ? sz.x + 1 : 196);
         lv_label_set_text(g_np_lyr_lbl, t);
     }
-    np_show(g_np_lyr, t[0] != 0);
+    if(lv_obj_has_flag(g_np_lyr, LV_OBJ_FLAG_HIDDEN) == (t[0] != 0)) np_show(g_np_lyr, t[0] != 0);   /* only on change */
 }
 static void np_lyr_tap(lv_event_t *e){ (void)e; lyrics_open(); }
 static void np_layout(void){
@@ -724,9 +725,12 @@ static void stock_vol_value(const vol_parts_t *p, int vol, int cap, int remote, 
 static lv_obj_t *g_ly_root, *g_ly_bg, *g_ly_top, *g_ly_ring;
 static lv_image_dsc_t g_ly_dsc;
 static uint8_t *g_ly_px;                 /* the pixels g_ly_dsc shows (UI thread) */
-static unsigned g_ly_want; static int g_ly_asked, g_ly_busy;   /* the cover generation asked for; a worker running */
+static unsigned g_ly_px_gen;             /* the cover generation g_ly_px was made from */
+static int g_ly_asked;                   /* 1 + the cover generation last sent to a worker (0 = none) */
+static int g_ly_busy;                    /* a blur worker is running (UI thread) */
 static pthread_mutex_t g_ly_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint8_t *g_ly_done; static unsigned g_ly_done_gen; static int g_ly_done_set;   /* a finished blur (guarded) */
+static genbox_t g_ly_box;                /* the newest finished blur (guarded by g_ly_mu) */
+static char g_ly_top_txt[400];           /* what the top line was given (LONG_DOT rewrites the label's own text) */
 typedef struct { uint8_t *copy; unsigned gen; } ly_job_t;
 
 static void *ly_blur_thread(void *arg){
@@ -734,8 +738,9 @@ static void *ly_blur_thread(void *arg){
     uint8_t *px = cover_backdrop(j->copy, LY_COVER, LY_COVER, LY_COVER * 4, 360);
     free(j->copy);
     pthread_mutex_lock(&g_ly_mu);
-    free(g_ly_done); g_ly_done = px; g_ly_done_gen = j->gen; g_ly_done_set = 1;
+    void *drop = genbox_put(&g_ly_box, j->gen, px);
     pthread_mutex_unlock(&g_ly_mu);
+    free(drop);
     free(j);
     return NULL;
 }
@@ -753,18 +758,19 @@ static void ly_show_px(uint8_t *px){
 }
 static void stock_lyrics_tick(void){
     if(!g_ly_root || !lv_obj_is_valid(g_ly_root)) return;
-    /* the backdrop: one blur per cover; a newer cover waits for the running one, then starts */
+    /* the backdrop: one blur per cover. The picture shown is always this cover's or none: on a cover change the old
+     * one goes at once (plain dark) until the new blur lands; a result for an older cover is dropped. */
+    unsigned gen = ui_cover_gen(), done_gen = 0; int got = 0;
     pthread_mutex_lock(&g_ly_mu);
-    uint8_t *done = NULL; unsigned done_gen = 0; int got = g_ly_done_set;
-    if(got){ done = g_ly_done; done_gen = g_ly_done_gen; g_ly_done = NULL; g_ly_done_set = 0; }
+    uint8_t *done = genbox_take_ex(&g_ly_box, &done_gen, &got);
     pthread_mutex_unlock(&g_ly_mu);
     if(got){
         g_ly_busy = 0;
-        if(done_gen == g_ly_want) ly_show_px(done); else free(done);
+        if(done && done_gen == gen){ ly_show_px(done); g_ly_px_gen = gen; } else free(done);
     }
-    unsigned gen = ui_cover_gen();
-    if(!g_ly_busy && (!g_ly_asked || gen != g_ly_want)){
-        g_ly_want = gen; g_ly_asked = 1;
+    if(g_ly_px && g_ly_px_gen != gen) ly_show_px(NULL);
+    if(!g_ly_busy && !g_ly_px && g_ly_asked != (int)gen + 1){
+        g_ly_asked = (int)gen + 1;   /* one try per cover (+1: 0 = never asked) */
         uint8_t *copy = malloc(LY_COVER * LY_COVER * 4);
         ly_job_t *j = copy ? malloc(sizeof *j) : NULL;
         if(j && ui_cover_copy(copy) == 0){
@@ -772,14 +778,14 @@ static void stock_lyrics_tick(void){
             pthread_t th;
             if(pthread_create(&th, NULL, ly_blur_thread, j) == 0){ pthread_detach(th); g_ly_busy = 1; }
             else { free(copy); free(j); }
-        } else { free(copy); free(j); ly_show_px(NULL); }
+        } else { free(copy); free(j); }   /* no cover: the page stays plain dark */
     }
     /* "title · artist", as Now Playing shows them */
     if(g_np_title && g_np_artist && lv_obj_is_valid(g_np_title)){
         const char *t = lv_label_get_text(g_np_title), *a = lv_label_get_text(g_np_artist);
         char line[400];
         if(a && a[0]) snprintf(line, sizeof line, "%s \xC2\xB7 %s", t, a); else snprintf(line, sizeof line, "%s", t);
-        if(strcmp(lv_label_get_text(g_ly_top), line)) lv_label_set_text(g_ly_top, line);
+        if(strcmp(g_ly_top_txt, line)){ snprintf(g_ly_top_txt, sizeof g_ly_top_txt, "%s", line); lv_label_set_text(g_ly_top, line); }
     }
     int v = ui_np_progress();
     if(lv_arc_get_value(g_ly_ring) != v) lv_arc_set_value(g_ly_ring, v);
@@ -787,7 +793,7 @@ static void stock_lyrics_tick(void){
 static void stock_lyrics(const lyrics_parts_t *p){
     g_ly_root = p->root;
     if(g_ly_px){ lv_image_cache_drop(&g_ly_dsc); free(g_ly_px); g_ly_px = NULL; }   /* a rebuilt page: the old image went */
-    g_ly_asked = 0;
+    g_ly_asked = 0; g_ly_top_txt[0] = 0;
     g_ly_bg = lv_image_create(p->root);
     lv_obj_set_size(g_ly_bg, 360, 360);
     lv_obj_set_pos(g_ly_bg, 0, 0);
@@ -813,19 +819,20 @@ static void stock_lyrics(const lyrics_parts_t *p){
     kit_keep(g_ly_ring);
 
     g_ly_top = lv_label_create(p->root);
-    lv_obj_set_width(g_ly_top, 200);
+    lv_obj_set_width(g_ly_top, 150);   /* inside the ring's inner edge (161 px) at its glyph rows */
     lv_label_set_long_mode(g_ly_top, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(g_ly_top, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(g_ly_top, TF(UI_14), 0);
     lv_obj_set_style_text_color(g_ly_top, TC(TEXT_SECONDARY), 0);
-    lv_obj_align(g_ly_top, LV_ALIGN_TOP_MID, 0, 34);
+    lv_obj_align(g_ly_top, LV_ALIGN_TOP_MID, 0, 38);
     lv_label_set_text(g_ly_top, "");
     kit_keep(g_ly_top);
 
-    lv_obj_set_pos(p->scroll, 50, 64);
-    lv_obj_set_size(p->scroll, 260, 232);
-    lv_obj_set_width(p->lines, 260);
-    lv_obj_set_width(p->text, 260);
+    /* 220 wide: a full-width row stays inside the ring (161 px) for |dy| <= 117, i.e. the whole box, y 64..296 */
+    lv_obj_set_pos(p->scroll, 70, 64);
+    lv_obj_set_size(p->scroll, 220, 232);
+    lv_obj_set_width(p->lines, 220);
+    lv_obj_set_width(p->text, 220);
     lv_obj_set_style_text_color(p->text, TC(TEXT_SECONDARY), 0);
 }
 static void stock_lyrics_line(lv_obj_t *line, int dist){

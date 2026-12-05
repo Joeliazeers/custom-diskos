@@ -10,6 +10,7 @@
 #include "config.h"
 #include "lrc.h"
 #include "lyrline.h"
+#include "genbox.h"
 #define JSMN_HEADER
 #include "jsmn.h"
 #include <stdio.h>
@@ -486,6 +487,7 @@ void lyrics_open(void)
     lyrics_query(&st);
     if(needs_db) mdb_ui_read_end();
     show_text("Checking SD card...", 1);
+    if(theme_kit()->lyrics_tick) theme_kit()->lyrics_tick();   /* the theme catches up (cover, title) before the slide */
     screen_show(SCR_LYRICS);
     if(g_q_title[0] || (g_title_pending && g_path[0])) start_fetch();
     else show_text("No track playing.", 1);
@@ -521,8 +523,7 @@ typedef struct { unsigned gen; char path[TRACK_PATH_MAX]; } bg_job_t;
 static pthread_mutex_t g_bg_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_bg_path[TRACK_PATH_MAX];   /* the track the live line is for (main thread only) */
 static unsigned g_bg_gen;                /* bumps per track (main thread only) */
-static unsigned g_bg_done_gen;           /* gen of the published result (guarded) */
-static char *g_bg_buf;                   /* published result, owned by whoever takes it (guarded) */
+static genbox_t g_bg_box;                /* the newest finished load (guarded by g_bg_mu) */
 static unsigned g_live_gen;              /* bumps when the live line's track or timed-ness changes */
 
 static void *bg_thread(void *arg)
@@ -544,9 +545,9 @@ static void *bg_thread(void *arg)
         }
     }
     pthread_mutex_lock(&g_bg_mu);
-    free(g_bg_buf);                       /* an unread older result: superseded */
-    g_bg_buf = buf; g_bg_done_gen = job->gen;
+    void *drop = genbox_put(&g_bg_box, job->gen, buf);   /* an older load finishing late never replaces a newer one */
     pthread_mutex_unlock(&g_bg_mu);
+    free(drop);
     free(job);
     return NULL;
 }
@@ -556,7 +557,8 @@ static void live_poll(void)
     track_state_t st; ly_state(&st);
     if(st.path[0] && strcmp(st.path, g_bg_path)){
         snprintf(g_bg_path, sizeof g_bg_path, "%s", st.path);
-        g_bg_gen++; lyrline_clear(); g_live_gen++;
+        /* the old words go at once, but the layout stays until this track's result decides it (one move, not two) */
+        g_bg_gen++; lyrline_clear();
         bg_job_t *job = malloc(sizeof *job);
         if(job){
             job->gen = g_bg_gen; snprintf(job->path, sizeof job->path, "%s", st.path);
@@ -564,11 +566,11 @@ static void live_poll(void)
             if(pthread_create(&th, NULL, bg_thread, job) == 0) pthread_detach(th); else free(job);
         }
     }
-    char *buf = NULL; unsigned gen = 0;
+    unsigned gen = 0; int got = 0;
     pthread_mutex_lock(&g_bg_mu);
-    if(g_bg_buf){ buf = g_bg_buf; gen = g_bg_done_gen; g_bg_buf = NULL; }
+    char *buf = genbox_take_ex(&g_bg_box, &gen, &got);
     pthread_mutex_unlock(&g_bg_mu);
-    if(!buf) return;
+    if(!got) return;
     if(gen == g_bg_gen){
         int timed = lyrline_load(buf);
         g_live_gen++;
