@@ -300,7 +300,10 @@ static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv
 #define NP_SPIN_MS_PER_REV 24000
 #define NP_CONTROLS_MS     5000
 static lv_obj_t *g_np_root, *g_np_cover_img, *g_np_ctrl, *g_np_dim, *g_np_elapsed, *g_np_remain, *g_np_pill, *g_np_pill_lbl,
-                *g_np_ring, *g_np_time, *g_np_title, *g_np_artist;
+                *g_np_ring, *g_np_time, *g_np_title, *g_np_artist,
+                *g_np_prev, *g_np_next, *g_np_pp, *g_np_keys[4], *g_np_lyr, *g_np_lyr_lbl;
+static unsigned g_np_lyr_gen; static int g_np_lyr_on = -1;
+static char g_np_lyr_txt[512];   /* what the pill was given: LONG_DOT rewrites the label's own text, so compare to this */   /* the live line's layout: -1 = not placed yet */
 static int32_t g_np_turn;            /* the live finger turn added to the spin (tenths of a degree) */
 static int32_t g_np_ref; static int g_np_fwd = 1;   /* the pill arrow: last settled turn and its direction */
 /* The play key's tap: the spin follows it at once. diskOS learns a pause only when the position stops moving
@@ -326,6 +329,40 @@ static void np_time_refresh(void){
     np_time_text(t, sizeof t, lv_label_get_text(g_np_elapsed), ui_np_span_ms());
     if(strcmp(lv_label_get_text(g_np_time), t)) lv_label_set_text(g_np_time, t);
 }
+/* Two fixed layouts, chosen once per track (never per lyric line, so nothing moves while watching): with timed
+ * lyrics a slot for the live line opens under the artist (S2) and the keys step down a little; without, today's. */
+static void np_place(int lyr){
+    if(!g_np_title || lyr == g_np_lyr_on) return;
+    g_np_lyr_on = lyr;
+    lv_obj_align(g_np_title, LV_ALIGN_TOP_MID, 0, lyr ? 52 : 58);
+    lv_obj_align(g_np_artist, LV_ALIGN_TOP_MID, 0, lyr ? 90 : 98);
+    lv_obj_align(g_np_prev, LV_ALIGN_TOP_MID, -112, lyr ? 166 : 158);
+    lv_obj_align(g_np_next, LV_ALIGN_TOP_MID, 112, lyr ? 166 : 158);
+    lv_obj_align(g_np_pp, LV_ALIGN_TOP_MID, 0, lyr ? 148 : 140);
+    static const int kx[4] = { -72, 0, 0, 72 };
+    for(int i = 0; i < 4; i++) if(g_np_keys[i]) lv_obj_align(g_np_keys[i], LV_ALIGN_TOP_MID, kx[i], lyr ? 250 : 246);
+    lv_obj_align(g_np_time, LV_ALIGN_TOP_MID, 0, lyr ? 308 : 306);
+    np_show(g_np_lyr, 0);   /* shown again by the next live text */
+    if(g_np_lyr_lbl) lv_label_set_text(g_np_lyr_lbl, "");
+    g_np_lyr_txt[0] = 0;
+}
+/* the live line's text, set only when it changes; an empty line (before the first, a pause) hides the pill only */
+static void np_lyr_refresh(void){
+    if(!g_np_lyr || g_np_lyr_on != 1) return;
+    const char *l = lyrics_live_line();
+    char t[512];
+    if(l[0]) snprintf(t, sizeof t, "\xE2\x99\xAA %s", l); else t[0] = 0;   /* ♪ */
+    if(strcmp(g_np_lyr_txt, t)){
+        snprintf(g_np_lyr_txt, sizeof g_np_lyr_txt, "%s", t);
+        /* a fixed width (the text's, at most 196): LONG_DOT needs one, and the pill hugs a short line */
+        lv_point_t sz;
+        lv_text_get_size(&sz, t, lv_obj_get_style_text_font(g_np_lyr_lbl, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_obj_set_width(g_np_lyr_lbl, sz.x < 196 ? sz.x + 1 : 196);
+        lv_label_set_text(g_np_lyr_lbl, t);
+    }
+    np_show(g_np_lyr, t[0] != 0);
+}
+static void np_lyr_tap(lv_event_t *e){ (void)e; lyrics_open(); }
 static void np_layout(void){
     int on = g_np_shown && !g_np_scrub;
     /* the progress ring shows with the controls; it is faded, never hidden, as ui.c's seek reads its place. The fade
@@ -354,6 +391,9 @@ static void np_tick(lv_timer_t *t){
     if(here && !g_np_was_here){ g_np_shown = 0; np_layout(); }   /* every visit starts on the bare cover */
     g_np_was_here = here;
     if(!here || !ui_screen_backlight_on()) return;
+    unsigned lg = lyrics_live_gen();
+    if(lg != g_np_lyr_gen){ g_np_lyr_gen = lg; np_place(lyrics_live_timed()); }
+    if(g_np_shown) np_lyr_refresh();
     if(screen_sliding()) return;   /* no new cover angle while a page slides: each one is a full-screen resample */
 
     int scrub = ui_np_scrubbing();
@@ -417,6 +457,9 @@ static void stock_np(const np_parts_t *p){
     g_np_root = p->root; g_np_cover_img = p->cover_img;
     g_np_elapsed = p->elapsed; g_np_remain = p->remain; g_np_ring = p->ring;
     g_np_title = p->title; g_np_artist = p->artist;
+    g_np_prev = p->prev; g_np_next = p->next; g_np_pp = p->pp;
+    g_np_keys[0] = p->mode; g_np_keys[1] = p->fav; g_np_keys[2] = p->sleep; g_np_keys[3] = p->beam;
+    g_np_lyr_on = -1;
     lv_obj_set_style_bg_color(p->root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(p->root, LV_OPA_COVER, 0);
 
@@ -566,6 +609,34 @@ static void stock_np(const np_parts_t *p){
     lv_obj_set_style_text_color(g_np_time, TC(TEXT_SECONDARY), 0);
     lv_obj_align(g_np_time, LV_ALIGN_TOP_MID, 0, 306);
     kit_keep(g_np_time);
+
+    /* the live lyric line (S2): a faint pill under the artist, shown with the controls when the track has timed
+     * lyrics; a tap opens the lyrics page */
+    g_np_lyr = lv_obj_create(g_np_ctrl);
+    lv_obj_remove_style_all(g_np_lyr);
+    lv_obj_set_size(g_np_lyr, LV_SIZE_CONTENT, 26);
+    lv_obj_set_style_radius(g_np_lyr, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(g_np_lyr, TC(ON_ACCENT), 0);
+    lv_obj_set_style_bg_opa(g_np_lyr, LV_OPA_10, 0);
+    lv_obj_set_style_bg_opa(g_np_lyr, LV_OPA_30, LV_STATE_PRESSED);
+    lv_obj_set_style_pad_hor(g_np_lyr, 12, 0);
+    lv_obj_add_flag(g_np_lyr, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(g_np_lyr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_ext_click_area(g_np_lyr, 6);
+    lv_obj_add_event_cb(g_np_lyr, np_lyr_tap, LV_EVENT_CLICKED, NULL);
+    lv_obj_align(g_np_lyr, LV_ALIGN_TOP_MID, 0, 116);
+    lv_obj_add_flag(g_np_lyr, LV_OBJ_FLAG_HIDDEN);
+    kit_keep(g_np_lyr);
+    g_np_lyr_lbl = lv_label_create(g_np_lyr);
+    lv_obj_set_width(g_np_lyr_lbl, 1);   /* set per text in np_lyr_refresh: the pill stays within 220 */
+    lv_label_set_long_mode(g_np_lyr_lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(g_np_lyr_lbl, TF(USER_14), 0);   /* CJK lines render via the user font's fallback */
+    lv_obj_set_style_text_color(g_np_lyr_lbl, TC(TEXT_PRIMARY), 0);
+    lv_label_set_text(g_np_lyr_lbl, "");
+    lv_obj_center(g_np_lyr_lbl);
+    kit_keep(g_np_lyr_lbl);
+    g_np_lyr_gen = lyrics_live_gen();
+    np_place(lyrics_live_timed());
 
     /* small page dots at the bottom edge, as on stock */
     for(int i = 0; i < 2; i++) if(p->dots[i]){
