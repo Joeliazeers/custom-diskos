@@ -454,6 +454,68 @@ static void build_brightness(lv_obj_t *root, int y){
 /* ---- build / refresh --------------------------------------------------------------------------- */
 void quicksettings_create(lv_obj_t *root){ g_qs_root = root; }   /* defer to quicksettings_build on open */
 
+/* ---- two pages of tiles (a theme with qs_pages): the grid sits in a horizontal, snapping scroller, one 360 px page per
+ * screenful; the brightness bar and Playback controls stay on the root, so dragging them never turns a page ------------- */
+#define QS_PAGE_H  (2*80 + 14)          /* two rows of tiles: H_ROW 80, GAP 14, as on a single page */
+static lv_obj_t *g_qs_dot[2];           /* page dots, NULL when the drawer has one page */
+static int       g_qs_page_shown;
+
+int quicksettings_page(void){ return g_qs_page_shown > 0; }
+static void qs_dots_paint(int page){
+    if(page == g_qs_page_shown) return;                    /* only a change touches the dots */
+    g_qs_page_shown = page;
+    for(int i = 0; i < 2; i++)
+        if(g_qs_dot[i]) lv_obj_set_style_bg_color(g_qs_dot[i], i == page ? TC(TEXT_PRIMARY) : TC(TEXT_MUTED), 0);
+}
+static void qs_page_scroll_cb(lv_event_t *e){
+    lv_obj_t *pg = lv_event_get_target_obj(e);
+    qs_dots_paint(lv_obj_get_scroll_x(pg) > 180 ? 1 : 0);
+}
+
+/* The enabled tiles ids[0..nt) over two pages (qs_page_of), rows of up to three on each, at y on the root. */
+static void qs_build_pages(lv_obj_t *root, const int *ids, int nt, int have_tr, int y){
+    lv_obj_t *pg = lv_obj_create(root);
+    lv_obj_remove_style_all(pg);
+    lv_obj_set_pos(pg, 0, y);
+    lv_obj_set_size(pg, 360, QS_PAGE_H);
+    lv_obj_set_scroll_dir(pg, LV_DIR_HOR);
+    lv_obj_set_scroll_snap_x(pg, LV_SCROLL_SNAP_START);
+    lv_obj_add_flag(pg, LV_OBJ_FLAG_SCROLL_ONE);
+    lv_obj_clear_flag(pg, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scrollbar_mode(pg, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(pg, qs_page_scroll_cb, LV_EVENT_SCROLL, NULL);
+
+    int page_cap = qs_page_cap(have_tr), first = 0;
+    for(int p = 0; p < 2; p++){
+        lv_obj_t *page = lv_obj_create(pg);
+        lv_obj_remove_style_all(page);
+        lv_obj_set_pos(page, p * 360, 0);
+        lv_obj_set_size(page, 360, QS_PAGE_H);
+        lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE);
+        int n = nt - first; if(n > page_cap) n = page_cap;
+        int row_y = 0, placed = first;
+        for(int r = 0; r < 2 && n > 0; r++){
+            int k = (r == 0) ? (n > 3 ? 3 : n) : (n - 3);
+            for(int i = 0; i < k; i++)
+                build_tile(page, ids[placed++], (int)((i - (k-1)/2.0) * 84), row_y);
+            row_y += 80 + 14;
+        }
+        first += page_cap;
+    }
+
+    g_qs_page_shown = -1;                                  /* force the first paint */
+    for(int i = 0; i < 2; i++){
+        lv_obj_t *d = g_qs_dot[i] = lv_obj_create(root);
+        lv_obj_remove_style_all(d);
+        lv_obj_clear_flag(d, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(d, 6, 6);
+        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        lv_obj_align(d, LV_ALIGN_BOTTOM_MID, i ? 32 : -32, -12);   /* either side of the grabber: clear of the captions, with or without Playback controls */
+    }
+    qs_dots_paint(0);
+}
+
 /* Rebuild the whole panel from config. Called on every entry so customisation changes show at once. */
 void quicksettings_build(void){
     if(!g_qs_root) return;
@@ -462,6 +524,7 @@ void quicksettings_build(void){
     for(int i=0;i<QT_COUNT;i++){ g_tile_dot[i] = NULL; g_tile_lbl[i] = NULL; }
     dim_tile = dim_cap = NULL;
     g_beam_raw[0] = 0; g_beam_on = -1;
+    g_qs_dot[0] = g_qs_dot[1] = NULL; g_qs_page_shown = 0;
 
     lv_obj_set_style_bg_color(g_qs_root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(g_qs_root, LV_OPA_COVER, 0);
@@ -489,6 +552,10 @@ void quicksettings_build(void){
     build_brightness(g_qs_root, y);  y += H_BR + GAP;
     if(have_tr){ build_transport(g_qs_root, y); y += H_TR + GAP; }
 
+    if(theme_kit()->qs_pages && qs_pages_needed(nt, have_tr, 1) == 2){
+        qs_build_pages(g_qs_root, ids, nt, have_tr, y);      /* more than a page of tiles: two pages */
+        if(nt > QS_TILES_MAX) nt = QS_TILES_MAX;             /* a theme hook only ever sees its six */
+    }else{
     int placed = 0;
     for(int r=0; r<rows; r++){
         int k = (r == 0) ? (nt > 3 ? 3 : nt) : (nt - 3);   /* row 1 up to 3, row 2 the remainder */
@@ -497,6 +564,7 @@ void quicksettings_build(void){
             build_tile(g_qs_root, ids[placed++], x, y);
         }
         y += H_ROW + GAP;
+    }
     }
     if(theme_kit()->quicksettings){                   /* the active theme lays the drawer out its own way */
         qs_parts_t q = { g_qs_root, grab, g_bright, g_prev_glyph ? lv_obj_get_parent(g_prev_glyph) : NULL,

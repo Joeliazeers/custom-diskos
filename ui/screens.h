@@ -48,6 +48,7 @@ void quicksettings_build(void);            /* rebuild the drawer from config (ca
 void qsconfig_create(lv_obj_t *root);      /* SCR_QSCONFIG: pick which drawer tiles appear */
 void qsconfig_refresh(void);
 void quicksettings_refresh(int playing);
+int  quicksettings_page(void);   /* 1 while the drawer shows its second page of tiles, else 0 */
 /* song info (songinfo.c) */
 void songinfo_create(lv_obj_t *root);
 void songinfo_set(const track_state_t *st);

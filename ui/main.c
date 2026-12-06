@@ -4985,7 +4985,7 @@ int main(int argc, char **argv){
     track_state_t st; unsigned last=~0u;
     lv_indev_state_t prev_ts = LV_INDEV_STATE_RELEASED;
     int shutdown_touch = 0;   /* discard a touch that overlaps shutdown, through its release */
-    int sx=0, sy=0, lastx=0, lasty=0; uint32_t sms=0; int s_press_scr=SCR_HOME;   /* swipe tracking + the screen the press began on */
+    int sx=0, sy=0, lastx=0, lasty=0; uint32_t sms=0; int s_press_scr=SCR_HOME, s_press_qs_p2=0;   /* swipe tracking + the screen the press began on */
     int nav_press_ok = 0;   /* the press began where a Home swipe may apply (nav_swipe_ok at the press) */
     int edge_back = 0;      /* a left-edge press that may finish as a Back at any speed (cleared when the gesture turns into something else) */
     int lock_touch=0;  /* this gesture started while the touch lock was on: only the Quick Settings pull-down counts */
@@ -5292,6 +5292,7 @@ int main(int argc, char **argv){
                     sx=p.x; sy=p.y; lastx=p.x; lasty=p.y; sms=lv_tick_get();
                     g_press_sx = g_press_lx = p.x; g_press_sy = g_press_ly = p.y;
                     s_press_scr=screen_current();   /* a gesture belongs to the screen it STARTED on */
+                    s_press_qs_p2 = s_press_scr==SCR_QUICK && quicksettings_page();   /* a swipe right from the left edge on page 2 turns the page back, it does not close the drawer */
                     lock_touch = g_ui_lock && s_press_scr != SCR_QUICK;
                     cover_tap = 0;
                     if(lock_touch){ fsart_touch = sleep_touch = modal_touch = 0; nav_press_ok = 0; edge_back = 0; }
@@ -5440,7 +5441,7 @@ int main(int argc, char **argv){
                             albumwall_drag_end();               /* then finger drag -> inertial fling + snap */
                         }
                     } else if(horiz && dx>0 && adx>=g_swipe_thresh && (dt<700 || slow) &&
-                              sx < BACK_START_MAX_X){
+                              sx < BACK_START_MAX_X && !s_press_qs_p2){
                         fprintf(stderr,"BACK swipe sx=%d dx=%d dy=%d dt=%u\n",sx,dx,dy,dt); fflush(stderr);
                         /* inside Library, step through its sub-views first */
                         if(!(cur==SCR_LIBRARY && library_back())) screen_back();
