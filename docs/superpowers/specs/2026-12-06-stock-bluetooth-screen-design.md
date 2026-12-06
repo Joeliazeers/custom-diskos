@@ -86,7 +86,7 @@ No cover art reaches the Disc (no BIP). Audio is AAC 44.1 kHz (SBC also offered)
 
 - The battery glyph stays at the top (the owner said no clock, not no battery).
 - Title and artist only: album, shuffle and repeat are left out, as in the mockup.
-- "Waiting for a song from the phone" and "Bluetooth" as the idle wording.
+- "Waiting for a song" and "Bluetooth" as the idle wording.
 - The app's name replaces a missing title; if there is neither a title nor an app name, the idle wording shows.
 - The position is estimated between reads (position plus elapsed time while playing) so the bar moves smoothly
   without reading the phone more than every few seconds.
