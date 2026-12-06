@@ -3207,7 +3207,14 @@ static int nav_swipe_ok(int scr, int latched, int lit){
 }
 /* Home in one step (every screen above it closes, nothing in between is drawn; Library reopens at its top level).
  * A cover-flow drag that the press armed is cancelled first, as a Back does. */
+/* Stock, receiving AirPlay: the receiving view is where the Disc lives, as the DAC and Bluetooth panels are on Home. No
+ * swipe leaves it for Home or steps Back past it; Options (swipe left), Quick Settings and Return to Local are the ways out. */
+static int rx_locked(void){
+    const theme_kit_t *k = theme_kit();
+    return k->receiver && !strcmp(k->id, "stock") && ui_receiver_active();
+}
 static void go_home(int cur){
+    if(rx_locked()){ if(cur != SCR_NOWPLAYING) screen_return_to(SCR_NOWPLAYING); return; }   /* from a screen opened over it: back to it */
     if(cur == SCR_ALBUMWALL) albumwall_drag_cancel();
     fprintf(stderr,"HOME swipe from screen %d\n", cur); fflush(stderr);
     screen_home();
@@ -5423,7 +5430,7 @@ int main(int argc, char **argv){
                          * along the ring): right = hub, left = back. */
                         if(adx >= NP_NAV_DIST && adx > ady*NP_NAV_STRAIGHT && (dt<900 || (slow && dx>0))){
                             if(dx < 0) screen_show(SCR_NPHUB);
-                            else       screen_back();
+                            else if(!rx_locked()) screen_back();
                         }
                     } else if(cur==SCR_HOME && !kit_home_owns_swipe() && horiz && dx<0 && adx>=g_swipe_thresh && dt<700){
                         apps_reload();

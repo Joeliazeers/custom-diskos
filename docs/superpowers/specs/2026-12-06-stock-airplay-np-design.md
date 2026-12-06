@@ -89,6 +89,11 @@ round keys below. The owner wants AirPlay to feel like the same product.
   paused, no cover, long title, Wi-Fi lost, waiting, and the spin on a stand-in 360 px picture. NOT verified: the real
   decode of an iPhone/Mac cover, and a real AirPlay session (device only).
 
+- Owner's call after the first run on the Disc: while Stock is receiving AirPlay the Home and Back swipes are locked to the
+  receiving view, as the DAC and Bluetooth panels hold Home (`rx_locked()` in main.c). The ways out are Options (swipe
+  left: Return to Local, Source), Quick Settings and Return to Local. A screen opened over it returns to it on a Home
+  swipe. Other themes keep the earlier behaviour.
+
 ## Left to the builder
 
 - **How the turned cover is produced.** Stock Now Playing turns `sharp_cover_get()`, a 360 px copy that only the
