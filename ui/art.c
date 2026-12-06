@@ -571,10 +571,11 @@ static int receiver_art_same_file(const struct stat *a, const struct stat *b){
 /* One immutable, bounded tmpfs snapshot. No sibling/online fallback or SD cache.
  * aa05 does not prove publication succeeded or that these bytes own this item
  * (see the binding in ipc.c). File checks protect the copy interval only. */
-int art_receiver_decode(const receiver_art_key *key, const char *cover,
-                        const char *thumb, const char *backdrop, unsigned gen){
+/* Copies the receiver's current cover into a fresh temp file (template filled in) and checks, around the copy, that the item is
+ * still the key's and the source was not replaced. 0 = temp holds an immutable snapshot (the caller unlinks it); else no temp. */
+static int receiver_art_snapshot(const receiver_art_key *key, char *temp){
     int rc=-1, src=-1, dst=-1;
-    char temp[]="/tmp/.diskos-receiver-XXXXXX", buf[8192];
+    char buf[8192];
     struct stat before, after, path;
     if(!receiver_art_current(key)) return -2;
     src=open(RECEIVER_ART_PATH,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -597,14 +598,33 @@ int art_receiver_decode(const receiver_art_key *key, const char *cover,
     }
     if(fstat(src,&after) || lstat(RECEIVER_ART_PATH,&path) ||
        !receiver_art_same_file(&before,&after) || !receiver_art_same_file(&before,&path)) goto done;
-    close(dst); dst=-1;
-    rc=art_run_pipeline(temp,cover,thumb,backdrop,1,gen,art_now_ms()+15000);
-    if(!receiver_art_current(key)) rc=-2;
+    rc=0;
 done:
     if(src>=0) close(src);
     if(dst>=0) close(dst);
+    if(rc!=0 && dst>=0) unlink(temp);
+    return rc;
+}
+int art_receiver_decode(const receiver_art_key *key, const char *cover,
+                        const char *thumb, const char *backdrop, unsigned gen){
+    char temp[]="/tmp/.diskos-receiver-XXXXXX";
+    int rc=receiver_art_snapshot(key,temp);
+    if(rc!=0) return rc;
+    rc=art_run_pipeline(temp,cover,thumb,backdrop,1,gen,art_now_ms()+15000);
+    if(!receiver_art_current(key)) rc=-2;
     unlink(temp);
     return rc;
+}
+/* The same snapshot decoded to the sharp 360x360 top-down BGRA the Stock cover turns (saver mode of the helper, as the
+ * vinyl cover). Blocking: a worker thread only. Not cancellable by track skips: the caller checks its own request. */
+int art_receiver_sharp(const receiver_art_key *key, const char *out_raw, int64_t deadline_ms){
+    char temp[]="/tmp/.diskos-receiver-XXXXXX";
+    int rc=receiver_art_snapshot(key,temp);
+    if(rc!=0) return -1;
+    rc=art_run_helper(temp,out_raw,NULL,NULL,NULL,0,0,deadline_ms);
+    if(!receiver_art_current(key)) rc=-2;
+    unlink(temp);
+    return rc==0 ? 0 : -1;
 }
 
 /* Reuses exactly the existing parser/selection and killable-child lifecycle. */

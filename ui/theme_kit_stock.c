@@ -394,7 +394,7 @@ static void np_tick(lv_timer_t *t){
     int here = screen_current() == SCR_NOWPLAYING;
     if(here && !g_np_was_here){ g_np_shown = 0; np_layout(); }   /* every visit starts on the bare cover */
     g_np_was_here = here;
-    if(!here || !ui_screen_backlight_on()) return;
+    if(!here || !ui_screen_backlight_on() || ui_receiver_active()) return;   /* receiving: the receiver view turns the cover */
     unsigned lg = lyrics_live_gen();
     if(lg != g_np_lyr_gen){ g_np_lyr_gen = lg; np_place(lyrics_live_timed()); }
     if(g_np_shown) np_lyr_refresh();
@@ -844,6 +844,212 @@ static void stock_lyrics_line(lv_obj_t *line, int dist){
     lv_obj_set_style_text_opa(line, dist >= 3 ? LV_OPA_40 : LV_OPA_COVER, 0);
 }
 
+/* ---- AirPlay receiving, drawn like Now Playing: the cover edge to edge and turning, the title and artist inside the ring,
+ * round keys below. Previous, play/pause and next are all a receiver has (no play order, queue, favourite, sleep or Beam,
+ * no seek, no lyrics). The Default view's own parts are moved into one holder that shows for every other state. ---- */
+#define RX_CONTROLS_MS 5000
+static lv_obj_t *g_rx_orig, *g_rx_np, *g_rx_art, *g_rx_note, *g_rx_scrim, *g_rx_ctrl, *g_rx_ring, *g_rx_title, *g_rx_artist,
+                *g_rx_time, *g_rx_pp_lbl;
+static const void *g_rx_src148;      /* ui.c's decoded cover while it is the picture shown (the placeholder until the sharp copy lands) */
+static int g_rx_lay = -1, g_rx_open, g_rx_mode = -1;
+static uint32_t g_rx_tick, g_rx_spin_ms;
+static int32_t g_rx_drawn = -1;      /* the angle last turned into the picture, -1 = none (the placeholder is shown) */
+static lv_timer_t *g_rx_timer;
+
+static void rx_show(lv_obj_t *o, int on){
+    if(!o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) == !on) return;   /* only on change: this runs every tick */
+    if(on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+static void rx_layout(void){
+    int np = g_rx_lay == 1;
+    rx_show(g_rx_np, np);
+    rx_show(g_rx_orig, !np);
+    rx_show(g_rx_ctrl, np && g_rx_open);
+    rx_show(g_rx_scrim, np && g_rx_open);
+}
+/* the turned copy is about to be freed (ui_np_cover_changed): the picture goes back to the placeholder first */
+void stock_rx_cover_released(void){
+    if(!g_rx_art || !lv_obj_is_valid(g_rx_art) || g_rx_drawn < 0) return;
+    lv_image_set_src(g_rx_art, g_rx_src148);
+    g_rx_drawn = -1;
+}
+static void rx_art_tap(lv_event_t *e){ (void)e; g_rx_open = !g_rx_open; rx_layout(); }
+static void rx_key_cb(lv_event_t *e){
+    static const char *const frames[3] = { "0201000C0002", "0201000C0000", "0201000C0001" };   /* previous, play/pause, next */
+    (void)ui_receiver_transport(frames[(int)(intptr_t)lv_event_get_user_data(e)]);
+}
+static void rx_spin_tick(lv_timer_t *t){
+    if(!g_rx_art || !lv_obj_is_valid(g_rx_art)){ lv_timer_delete(t); g_rx_timer = NULL; return; }
+    uint32_t now = lv_tick_get(), dt = now - g_rx_tick;
+    g_rx_tick = now;
+    if(g_rx_lay != 1 || screen_current() != SCR_NOWPLAYING || !ui_screen_backlight_on() || screen_sliding()) return;
+    if(g_rx_open && lv_display_get_inactive_time(NULL) > RX_CONTROLS_MS){ g_rx_open = 0; rx_layout(); }
+    const lv_image_dsc_t *sharp = sharp_cover_get();
+    if(!sharp){ if(g_rx_drawn >= 0) stock_rx_cover_released(); return; }   /* no 360 px copy (yet): the placeholder stays */
+    if(g_rx_mode == RX_RECEIVING && dt < 1000) g_rx_spin_ms = (g_rx_spin_ms + dt) % NP_SPIN_MS_PER_REV;
+    int32_t angle = (int32_t)((int64_t)g_rx_spin_ms * 3600 / NP_SPIN_MS_PER_REV);
+    if(g_rx_drawn >= 0 && angle == g_rx_drawn) return;                   /* paused, or under one step */
+    const lv_image_dsc_t *d = sharp_cover_turned(angle);
+    if(!d) return;
+    g_rx_drawn = angle;
+    if(lv_image_get_src(g_rx_art) != (const void *)d) lv_image_set_src(g_rx_art, d);
+    else lv_obj_invalidate(g_rx_art);
+}
+static lv_obj_t *rx_label(lv_obj_t *parent, const lv_font_t *font, lv_color_t color, int w, int y){
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, color, 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(l, w);
+    lv_label_set_text(l, "");
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
+    kit_keep(l);
+    return l;
+}
+static void rx_build(const rx_parts_t *p){
+    g_rx_art = g_rx_note = g_rx_scrim = g_rx_ctrl = g_rx_ring = g_rx_title = g_rx_artist = g_rx_time = g_rx_pp_lbl = NULL;
+    g_rx_src148 = NULL; g_rx_lay = g_rx_mode = -1; g_rx_open = 0; g_rx_drawn = -1; g_rx_spin_ms = 0;
+    if(g_rx_timer){ lv_timer_delete(g_rx_timer); g_rx_timer = NULL; }
+    lv_obj_t *root = p->root;
+    /* Default's parts, untouched, in a holder that shows for waiting, failed, Wi-Fi lost and returning */
+    g_rx_orig = lv_obj_create(root);
+    lv_obj_remove_style_all(g_rx_orig);
+    kit_isolate(g_rx_orig);
+    lv_obj_set_size(g_rx_orig, 360, 360);
+    lv_obj_clear_flag(g_rx_orig, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *mv[] = { p->arc, p->text[0], p->text[1], p->text[2], p->text[3], p->text[4], p->icon, p->warn, p->frame,
+                       p->key[0], p->key[1], p->key[2], p->key[3], p->key[4], p->bar, p->elapsed, p->remain };
+    for(unsigned i = 0; i < sizeof mv / sizeof mv[0]; i++) if(mv[i]) lv_obj_set_parent(mv[i], g_rx_orig);
+
+    g_rx_np = lv_obj_create(root);
+    lv_obj_remove_style_all(g_rx_np);
+    kit_isolate(g_rx_np);
+    lv_obj_set_size(g_rx_np, 360, 360);
+    lv_obj_clear_flag(g_rx_np, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_rx_np, LV_OBJ_FLAG_CLICKABLE);          /* a tap anywhere not on a key shows and hides the controls, with or without a cover */
+    lv_obj_add_event_cb(g_rx_np, rx_art_tap, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_flag(g_rx_np, LV_OBJ_FLAG_HIDDEN);
+
+    g_rx_art = lv_image_create(g_rx_np);                      /* the cover, edge to edge */
+    lv_obj_set_size(g_rx_art, 360, 360);
+    lv_image_set_inner_align(g_rx_art, LV_IMAGE_ALIGN_STRETCH);   /* the 148 px placeholder fills it until the sharp copy lands */
+    lv_obj_set_pos(g_rx_art, 0, 0);
+    lv_obj_remove_flag(g_rx_art, LV_OBJ_FLAG_CLICKABLE);       /* the tap goes to the view under it */
+    g_rx_note = lv_label_create(g_rx_np);                      /* no cover: a dark panel and the audio glyph, never a made-up picture */
+    lv_obj_set_style_text_font(g_rx_note, TF(UI_36), 0);
+    lv_obj_set_style_text_color(g_rx_note, TC(TEXT_SECONDARY), 0);
+    lv_label_set_text(g_rx_note, LV_SYMBOL_AUDIO);
+    lv_obj_align(g_rx_note, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_add_flag(g_rx_note, LV_OBJ_FLAG_HIDDEN);
+    kit_keep(g_rx_note);
+
+    g_rx_scrim = lv_obj_create(g_rx_np);                       /* as on Now Playing: a dim over the art only, darker to the edge */
+    lv_obj_remove_style_all(g_rx_scrim);
+    lv_obj_set_size(g_rx_scrim, 360, 360);
+    lv_obj_set_style_bg_color(g_rx_scrim, TC(SCRIM), 0);
+    lv_obj_set_style_bg_opa(g_rx_scrim, LV_OPA_60, 0);
+    lv_obj_set_style_radius(g_rx_scrim, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_color(g_rx_scrim, TC(SCRIM), 0);
+    lv_obj_set_style_border_width(g_rx_scrim, 44, 0);
+    lv_obj_set_style_border_opa(g_rx_scrim, LV_OPA_50, 0);
+    lv_obj_clear_flag(g_rx_scrim, LV_OBJ_FLAG_CLICKABLE);      /* a tap goes through to the cover */
+    lv_obj_add_flag(g_rx_scrim, LV_OBJ_FLAG_HIDDEN);
+    kit_keep(g_rx_scrim);
+
+    g_rx_ctrl = lv_obj_create(g_rx_np);                        /* everything a tap shows and hides */
+    lv_obj_remove_style_all(g_rx_ctrl);
+    lv_obj_set_size(g_rx_ctrl, 360, 360);
+    lv_obj_clear_flag(g_rx_ctrl, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_rx_ctrl, LV_OBJ_FLAG_HIDDEN);
+    kit_keep(g_rx_ctrl);
+
+    g_rx_ring = lv_arc_create(g_rx_ctrl);                      /* display only: the sender owns the position, nothing seeks */
+    lv_obj_set_size(g_rx_ring, 344, 344);
+    lv_obj_center(g_rx_ring);
+    lv_arc_set_rotation(g_rx_ring, 127);                       /* open at the bottom, as Now Playing's */
+    lv_arc_set_bg_angles(g_rx_ring, 0, 286);
+    lv_arc_set_range(g_rx_ring, 0, 1000);
+    lv_arc_set_value(g_rx_ring, 0);
+    lv_obj_set_style_arc_width(g_rx_ring, 5, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(g_rx_ring, 5, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(g_rx_ring, TC(ON_ACCENT), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(g_rx_ring, LV_OPA_20, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(g_rx_ring, TC(ON_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(g_rx_ring, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(g_rx_ring, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_remove_flag(g_rx_ring, LV_OBJ_FLAG_CLICKABLE);
+    kit_keep(g_rx_ring);
+
+    g_rx_title = rx_label(g_rx_ctrl, TF(UI_28), TC(ON_ACCENT), 210, 58);
+    lv_label_set_long_mode(g_rx_title, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    g_rx_artist = rx_label(g_rx_ctrl, TF(UI_16), TC(TEXT_SECONDARY), 200, 98);
+    lv_label_set_long_mode(g_rx_artist, LV_LABEL_LONG_DOT);
+    g_rx_time = rx_label(g_rx_ctrl, TF(UI_14), TC(TEXT_SECONDARY), 200, 306);
+
+    static const char *const glyph[3] = { LV_SYMBOL_PREV, LV_SYMBOL_PLAY, LV_SYMBOL_NEXT };
+    for(int i = 0; i < 3; i++){                                /* |<  (II)  >| as Now Playing */
+        lv_obj_t *k = lv_button_create(g_rx_ctrl);
+        lv_obj_remove_style_all(k);
+        kit_keep(k);
+        lv_obj_set_size(k, i == 1 ? 80 : 56, i == 1 ? 80 : 56);
+        lv_obj_set_ext_click_area(k, 16);
+        lv_obj_align(k, LV_ALIGN_TOP_MID, i == 1 ? 0 : (i ? 112 : -112), i == 1 ? 140 : 152);
+        if(i == 1){
+            lv_obj_set_style_radius(k, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(k, TC(ON_ACCENT), 0);
+            lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
+        }
+        lv_obj_t *l = lv_label_create(k);
+        lv_obj_set_style_text_font(l, TF(UI_36), 0);
+        lv_obj_set_style_text_color(l, i == 1 ? TC(CANVAS) : TC(ON_ACCENT), 0);
+        lv_label_set_text(l, glyph[i]);
+        lv_obj_center(l);
+        kit_keep(l);
+        if(i == 1) g_rx_pp_lbl = l;
+        lv_obj_add_event_cb(k, rx_key_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    g_rx_tick = lv_tick_get();
+    g_rx_timer = lv_timer_create(rx_spin_tick, 33, NULL);      /* ~30 fps, as Now Playing's spin; it idles unless the cover is up and lit */
+    rx_layout();
+}
+static void rx_set(lv_obj_t *l, const char *t){
+    if(l && strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t);
+}
+static void stock_receiver(const rx_parts_t *p, rx_state_t *s){
+    if(s->first){ rx_build(p); return; }
+    if(!g_rx_np || !lv_obj_is_valid(g_rx_np)) return;
+    g_rx_mode = s->mode;
+    int np = s->mode == RX_RECEIVING || s->mode == RX_PAUSED;
+    if(s->mode == RX_WAITING) s->mode = RX_OTHER;              /* waiting keeps Default's placement, like every state but receiving */
+    if(np != (g_rx_lay == 1)){
+        g_rx_lay = np; g_rx_open = 0;
+        if(!np) stock_rx_cover_released();
+        rx_layout();
+    }
+    if(!np) return;
+    const void *src = lv_obj_has_flag(p->art, LV_OBJ_FLAG_HIDDEN) ? NULL : lv_image_get_src(p->art);   /* ui.c's cover, set after this call */
+    if(src != g_rx_src148){
+        g_rx_src148 = src;
+        if(g_rx_drawn < 0) lv_image_set_src(g_rx_art, src);
+    }
+    rx_show(g_rx_art, src != NULL);
+    rx_show(g_rx_note, src == NULL);
+    lv_opa_t art_opa = s->mode == RX_PAUSED ? 191 : LV_OPA_COVER;      /* paused: dimmer, as Default */
+    if(lv_obj_get_style_opa(g_rx_art, 0) != art_opa) lv_obj_set_style_opa(g_rx_art, art_opa, 0);
+    rx_set(g_rx_title, s->text[1]);
+    rx_set(g_rx_artist, s->text[2]);
+    char t[160] = "";
+    if(s->mode == RX_PAUSED) snprintf(t, sizeof t, "%s", s->text[4]);
+    else if(s->show) snprintf(t, sizeof t, "%s / %s", s->elapsed, s->remain);
+    rx_set(g_rx_time, t);
+    rx_set(g_rx_pp_lbl, s->mode == RX_PAUSED ? LV_SYMBOL_PLAY : LV_SYMBOL_PAUSE);
+    int v = s->show ? s->fraction : 0;
+    if(lv_arc_get_value(g_rx_ring) != v) lv_arc_set_value(g_rx_ring, v);
+    lv_opa_t opa = s->show ? LV_OPA_COVER : LV_OPA_TRANSP;
+    if(lv_obj_get_style_arc_opa(g_rx_ring, LV_PART_INDICATOR) != opa) lv_obj_set_style_arc_opa(g_rx_ring, opa, LV_PART_INDICATOR);
+    s->frame = 0; s->icon = 0;                                 /* Default's own pieces stay out of this layout */
+}
+
 const theme_kit_t theme_kit_stock = {
     .id = "stock",
     .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1, .hub_lean = 1, .qs_pages = 1, .vol_full = 1, .lyrics_bare = 1,
@@ -859,5 +1065,6 @@ const theme_kit_t theme_kit_stock = {
     .home_progress = stock_home_progress,
     .nowplaying = stock_np,
     .np_progress = stock_np_progress,
+    .receiver = stock_receiver,
     .np_cover_state = stock_cover_state,
 };

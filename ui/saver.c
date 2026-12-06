@@ -215,6 +215,7 @@ int saver_wants_bright(void) { return g_style == 4 && g_have_track && g_vbuf_val
 #include <pthread.h>
 #include <fcntl.h>
 #include "art.h"
+#include "receiver.h"
 void ui_decode_lock(void); void ui_decode_unlock(void);
 static art_picture_id g_vpicture;
 static int g_vbook, g_vheld_book, g_vheld_valid, g_vawait_identity;
@@ -227,6 +228,9 @@ static pthread_cond_t  g_vcv = PTHREAD_COND_INITIALIZER;
 static int g_vwork_started, g_vwant;     /* under g_vmu: worker running; a request is pending */
 static char g_vwant_path[1024];          /* under g_vmu */
 static unsigned g_vwant_gen;             /* under g_vmu */
+#define SHARP_RX_PATH "\x01receiver"      /* the sharp source while an AirPlay cover is it (never a real path) */
+static receiver_art_key g_vrx_key;       /* UI thread: the receiver cover the sharp source is for */
+static receiver_art_key g_vwant_rx;      /* under g_vmu: the key of the pending receiver request */
 static int64_t g_vwant_deadline;         /* under g_vmu: CLOCK_MONOTONIC ms, fixed when the request was posted */
 static int g_vfails;                     /* UI thread: failed attempts for the current track (retry limit) */
 #define VIN_RETRIES 3
@@ -245,6 +249,7 @@ static void *vinyl_worker(void *arg)
         while (!g_vwant) pthread_cond_wait(&g_vcv, &g_vmu);
         char path[1024]; snprintf(path, sizeof path, "%s", g_vwant_path);
         art_picture_id picture = g_vpicture;
+        receiver_art_key rxkey = g_vwant_rx;
         unsigned gen = g_vwant_gen; int64_t deadline = g_vwant_deadline; g_vwant = 0;
         pthread_mutex_unlock(&g_vmu);
 
@@ -255,7 +260,9 @@ static void *vinyl_worker(void *arg)
         pthread_mutex_lock(&g_vmu);
         int superseded = g_vgen != gen;
         pthread_mutex_unlock(&g_vmu);
-        int rc = (superseded || vin_now_ms() >= deadline) ? -1 : art_make_saver_checked(path, out, deadline, picture.length ? &picture : NULL);
+        int rc = (superseded || vin_now_ms() >= deadline) ? -1 :
+                 !strcmp(path, SHARP_RX_PATH) ? art_receiver_sharp(&rxkey, out, deadline) :
+                 art_make_saver_checked(path, out, deadline, picture.length ? &picture : NULL);
         ui_decode_unlock();
         if (rc == 0) {
             int fd = open(out, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -342,6 +349,41 @@ void sharp_cover_set_source(const char *path)
     if (!strcmp(p, g_vpath)) return;
     sharp_cover_invalidate();
     snprintf(g_vpath, sizeof g_vpath, "%s", p);
+}
+
+#ifdef DISKOS_RX_SEAM   /* emulator only: a gradient stands in for a decoded 360 px AirPlay cover (see ui.c's rx_fake) */
+void sharp_cover_seam_install(void)
+{
+    sharp_cover_invalidate();
+    uint32_t *px = malloc((size_t)VIN_W * VIN_W * 4);
+    if(!px) return;
+    for(int y = 0; y < VIN_W; y++) for(int x = 0; x < VIN_W; x++)
+        px[y * VIN_W + x] = 0xff000000u | (uint32_t)(40 + x * 180 / VIN_W) << 16 | (uint32_t)(y * 200 / VIN_W) << 8 | (uint32_t)(((x / 45 + y / 45) & 1) ? 190 : 90);
+    g_vbuf = (uint8_t *)px; g_vbuf_valid = 1;
+    memset(&g_vdsc, 0, sizeof g_vdsc);
+    g_vdsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_vdsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    g_vdsc.header.w = g_vdsc.header.h = VIN_W;
+    g_vdsc.header.stride = VIN_W * 4;
+    g_vdsc.data = g_vbuf; g_vdsc.data_size = (uint32_t)VIN_W * VIN_W * 4;
+}
+#endif
+
+/* The sharp cover for the AirPlay cover `key` (NULL or absent: none). Stock's receiving view turns it like a local cover.
+ * UI thread; the decode is the usual worker, asked for by sharp_cover_request(). A different cover drops the old pixels. */
+void sharp_cover_set_receiver(const receiver_art_key *key)
+{
+    int mine = !strcmp(g_vpath, SHARP_RX_PATH);
+    if(!key || !key->present){ if(mine) sharp_cover_set_source(""); return; }
+    if(mine && receiver_art_equal(&g_vrx_key, key)) return;
+    sharp_cover_invalidate();
+    snprintf(g_vpath, sizeof g_vpath, "%s", SHARP_RX_PATH);
+    g_vrx_key = *key;
+    pthread_mutex_lock(&g_vmu);
+    memset(&g_vpicture, 0, sizeof g_vpicture);
+    g_vpicture.length = 1;               /* a request needs a non-empty identity; the receiver's own key is what counts */
+    pthread_mutex_unlock(&g_vmu);
+    g_vawait_identity = 0;
 }
 
 static void sharp_supersede(void){
@@ -436,6 +478,7 @@ void sharp_cover_request(void)
     }
     if (g_vwork_started) {
         snprintf(g_vwant_path, sizeof g_vwant_path, "%s", g_vpath);
+        g_vwant_rx = g_vrx_key;
         g_vwant_gen = g_vgen; g_vwant = 1;
         g_vwant_deadline = vin_now_ms() + 15000;
         pthread_cond_signal(&g_vcv);

@@ -63,4 +63,10 @@ int receiver_art_equal(const receiver_art_key *a, const receiver_art_key *b);
 /* Worker only, under the existing decode lock; temporary output, no SD lease/cache. */
 int art_receiver_decode(const receiver_art_key *key, const char *cover,
                         const char *thumb, const char *backdrop, unsigned cancel_gen);
+/* UI thread (saver.c): make the AirPlay cover `key` the sharp cover Stock's receiving view turns; NULL / absent releases it.
+ * sharp_cover_request() then fetches the pixels. */
+void sharp_cover_set_receiver(const receiver_art_key *key);
+/* Worker only: the receiver's cover decoded to the sharp 360x360 top-down BGRA the Stock Now Playing turns. 0 = out_raw
+ * holds it; else none. deadline_ms is CLOCK_MONOTONIC ms. */
+int art_receiver_sharp(const receiver_art_key *key, const char *out_raw, int64_t deadline_ms);
 #endif

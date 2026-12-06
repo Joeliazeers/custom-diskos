@@ -81,6 +81,8 @@ typedef struct {
  * at creation (first = 1, mode RX_OTHER: static styling, decoration) and each tick. In every state it may rewrite
  * the label texts and hide the frame/glyph; it must not add a knob, a seek handle or a local action. RX_OTHER
  * (starting, Wi-Fi lost, failed, returning) keeps Default's placement: the hook only hides its own decoration. */
+/* ui.c: the sharp cover is about to change or go; Stock's receiving view drops what it borrowed of it (theme_kit_stock.c). */
+void stock_rx_cover_released(void);
 typedef struct {
     lv_obj_t *root, *arc, *text[5], *frame, *art, *note, *icon, *warn, *key[5], *label[5];
     /* text[0] source tag, [1] title / heading, [2] artist / Disc name, [3] album / hint, [4] "Paused";

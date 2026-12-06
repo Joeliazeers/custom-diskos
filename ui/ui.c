@@ -1732,6 +1732,7 @@ static int np_sharp_theme(void){ return !strcmp(theme_kit()->id, "bauhaus") || !
 void ui_np_cover_changed(void)
 {
     ui_trace(sharp_cover_get() ? "cover changed (sharp)" : "cover changed");
+    stock_rx_cover_released();   /* the receiving view's own borrower of the sharp pixels lets go first */
     if (!cover_img) return;
     int bauhaus = np_sharp_theme();
     const lv_image_dsc_t *sharp = bauhaus ? sharp_cover_get() : NULL;
@@ -2956,7 +2957,7 @@ static uint64_t rx_now_ms(void){   /* the clock ipc.c stamps receiver frames wit
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 #endif
-#ifdef DISKOS_HOST
+#if defined(DISKOS_HOST) || defined(DISKOS_RX_SEAM)   /* DISKOS_RX_SEAM: the emulator build only (tools/diskos-emu/build.sh), never the device */
 /* host renders: ui_host_receiver() forces what the receiver module would report */
 static struct { int on, pending, failed, wifi, art; uint64_t now; receiver_snapshot r; ipc_receiver_meta m;
                lv_image_dsc_t dsc; uint32_t px[148 * 148]; } g_rxh;
@@ -2986,7 +2987,7 @@ int ui_receiver_active(void){
  * Pending/failed presentation state does not prove reception has ended. */
 static lv_obj_t *g_rx_dlg;
 static int rx_exit_needs_confirm(void){
-#ifdef DISKOS_HOST
+#if defined(DISKOS_HOST) || defined(DISKOS_RX_SEAM)
     if(g_rxh.on)
         return !g_rx_return &&
             (g_rxh.r.source == RECEIVER_SOURCE_AIRPLAY ||
@@ -3033,7 +3034,7 @@ void ui_receiver_return(void){
 }
 void ui_receiver_sleep_expired(void){ g_rx_retry = 0; }
 static const void *rx_cover(void){
-#ifdef DISKOS_HOST
+#if defined(DISKOS_HOST) || defined(DISKOS_RX_SEAM)
     if(g_rxh.on) return g_rxh.art ? (const void *)&g_rxh.dsc : NULL;
 #endif
     return receiver_art_current(&g_receiver_cover_key) && cover_valid ? ui_current_cover_dsc() : NULL;
@@ -3085,8 +3086,17 @@ static void receiver_show(lv_obj_t *o, int on){
     if(on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
+#ifdef DISKOS_RX_SEAM
+void ui_host_receiver(const char *scene);
+void sharp_cover_seam_install(void);
+#endif
 static void receiver_view_tick(lv_timer_t *timer){
     (void)timer;
+#ifdef DISKOS_RX_SEAM   /* emulator only: the hidden rx_fake=<scene> key stands in for an AirPlay sender (scenes: ui_host_receiver) */
+    { static char last[24]; const char *f = cfg_get_str("rx_fake", "");
+      if(strcmp(f, last)){ snprintf(last, sizeof last, "%s", f); if(f[0]) ui_host_receiver(f); else g_rxh.on = 0; }
+      if(g_rxh.on && !sharp_cover_get()) sharp_cover_seam_install(); }
+#endif
     receiver_snapshot r; rx_snapshot(&r);
     if(g_rx_dlg && !rx_exit_needs_confirm()) rx_exit_close();   /* reception ended another way: no stale prompt */
     int active = r.target == RECEIVER_SOURCE_AIRPLAY || r.source == RECEIVER_SOURCE_AIRPLAY ||
@@ -3110,7 +3120,7 @@ static void receiver_view_tick(lv_timer_t *timer){
             g_track_dur = 0; g_seek_on = g_seek_cand = g_scrubbing = 0;
             g_seek_hold_until = 0; g_np_curpath[0] = 0; g_favp_active = 0;
             if(screen_current() == SCR_WORKMODE) screen_show(SCR_NOWPLAYING);
-        } else { g_art_force = 1; receiver_shared_sync(NULL, 0); return; }
+        } else { g_art_force = 1; receiver_shared_sync(NULL, 0); sharp_cover_set_receiver(NULL); return; }
     }
     if(!active) return;
     ipc_receiver_meta m; rx_metadata(&m);
@@ -3154,6 +3164,10 @@ static void receiver_view_tick(lv_timer_t *timer){
     }
     for(int i=0;i<5;i++) snprintf(st.text[i], sizeof st.text[i], "%s", i == 0 ? tr(text[i]) : text[i]);
     const theme_kit_t *kit = theme_kit();
+    if(receiving && kit->receiver && !strcmp(kit->id, "stock")){   /* Stock turns the AirPlay cover: its sharp copy is wanted while this view is lit */
+        receiver_art_key k; receiver_art_get(&k);
+        sharp_cover_set_receiver(&k); sharp_cover_request();
+    } else sharp_cover_set_receiver(NULL);                 /* no-op unless the receiver owns the sharp cover */
     if(!kit->receiver && po.show && !paused) snprintf(st.text[4], sizeof st.text[4], "%s / %s", st.elapsed, st.remain);
     if(kit->receiver) kit->receiver(&g_rx_parts, &st);
     int own = kit->receiver && st.mode != RX_OTHER;
@@ -3286,7 +3300,7 @@ static void receiver_view_create(lv_obj_t *root){
     g_rx_timer = lv_timer_create(receiver_view_tick,100,NULL);
 }
 
-#ifdef DISKOS_HOST
+#if defined(DISKOS_HOST) || defined(DISKOS_RX_SEAM)
 /* host renders: force a receiver scene (receiving, paused, waiting, nometa, long, noart, wifilost) */
 void ui_host_receiver(const char *scene){
     memset(&g_rxh, 0, sizeof g_rxh); g_rxh.on = g_rxh.wifi = 1;
