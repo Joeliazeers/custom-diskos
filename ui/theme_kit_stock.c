@@ -19,6 +19,7 @@
 #include "i18n.h"
 #include "cover_backdrop.h"
 #include "genbox.h"
+#include "dacscreen.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -285,7 +286,9 @@ static void stock_home(const home_parts_t *p){
     lv_obj_update_layout(g_car);
     lv_obj_scroll_to_view(p->np, LV_ANIM_OFF);
     car_shape(g_car);
+    dacscreen_create(p->root);                         /* last child: the USB DAC panel covers Home while the Disc is a sound card */
 }
+static void stock_home_clock(const char *time){ dacscreen_set_clock(time); }
 /* Home's horizontal swipes belong to the carousel while it is on screen; Apps stays one tap away (Streaming) */
 int kit_home_owns_swipe(void){ return g_car && lv_obj_is_valid(g_car) && theme_kit()->home == stock_home; }
 static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv_color_t accent){
@@ -847,6 +850,7 @@ const theme_kit_t theme_kit_stock = {
     .lyrics = stock_lyrics,
     .lyrics_line = stock_lyrics_line,
     .lyrics_tick = stock_lyrics_tick,
+    .home_clock = stock_home_clock,
     .volume = stock_volume,
     .vol_value = stock_vol_value,
     .header = stock_header,

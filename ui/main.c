@@ -27,6 +27,7 @@
 #include "lvgl/src/core/lv_refr_private.h"
 #include "theme.h"
 #include "theme_kit.h"
+#include "dacscreen.h"
 #include "fontft.h"
 #include "fb_pan.h"
 #include "controls.h"
@@ -405,6 +406,7 @@ static void status_poll_cb(lv_timer_t *t){
     bt = bt_radio_on();
 
     home_set_status(batt, charging, wifi, bt);
+    dacscreen_set_battery(batt, charging);        /* the Stock USB DAC panel mirrors the battery (no-op without it) */
     custom_ov_feed_battery(batt, charging);   /* the Custom overlay reuses this read (no-op without a group) */
 }
 void ui_status_refresh(void){ status_poll_cb(NULL); }
@@ -5629,7 +5631,7 @@ int main(int argc, char **argv){
          * A suppressed art saver still power-saves the backlight below. */
         int sstyle    = cfg_get_int("saver_style", 0);
         int art_saver = (sstyle == 0 || sstyle == 4);
-        int saver_ok  = (!art_saver || playing);
+        int saver_ok  = (!art_saver || playing) && !dacscreen_shown();   /* the USB DAC panel is never replaced by the saver: it dims and turns off like it */
         if(saver_timeout > 0 || manual){
             /* manual sleep runs its dim/off countdown from the tile tap, independent of the
              * (possibly disabled) auto-saver timer */
