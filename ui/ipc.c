@@ -1040,6 +1040,16 @@ static void parse_frame(const char*buf,int n){
         if(!all_hex(h,2)) return;    /* malformed -> keep last volume, don't reset to 0 */
         int v=(int)strtol(h,0,16);
         pthread_mutex_lock(&g_mu); g_state.volume=v; g_state.volume_seq++; pthread_mutex_unlock(&g_mu);
+    } else if(buf[0]=='a'&&buf[1]=='a'&&buf[2]=='1'&&buf[3]=='b'){
+        /* The player's UAC sample-rate frame. Its payload layout is not documented, so this only records each distinct frame once
+         * (evidence for a later session; the DAC panel's rate comes from /proc/asound) and changes no state. */
+        static char last[96];
+        char cur[96];
+        snprintf(cur, sizeof cur, "%.*s", n < (int)sizeof cur - 1 ? n : (int)sizeof cur - 1, buf);
+        if(strcmp(cur, last)){
+            fprintf(stderr, "aa1b raw: %s\n", cur);
+            snprintf(last, sizeof last, "%s", cur);
+        }
     } else if(buf[0]=='a'&&buf[1]=='6'&&buf[2]=='0'&&buf[3]=='7' && n==12 && !memcmp(buf+4,"000C",4)){
         /* "a607000C<MODE>" - the player's external/input mode, announced to /ui after a 0657 mode CHANGE.
          * (A 0607 query's reply does not arrive here (separate transport, unverified on the Disc), so we do NOT rely on soliciting it - see
