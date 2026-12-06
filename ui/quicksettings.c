@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "qspage.h"
 
 /* Quick Settings: an iOS-Control-Center-style pull-down panel (top-edge swipe-down; gesture handled
  * in main.c). It is USER-CUSTOMISABLE: the brightness bar sits on top, an optional transport row below
@@ -90,7 +91,7 @@ static lv_obj_t *dim_tile, *dim_cap;         /* the Favourite tile (circle, capt
 
 /* the drawer shows at most this many tiles - one fewer with the transport row, so the second row never
  * pushes its outer captions off the round bezel. */
-static int qs_cap(void){ return cfg_get_int("qs_transport", 0) ? QS_MAX_TILES - 1 : QS_MAX_TILES; }
+static int qs_cap(void){ return qs_total_cap(cfg_get_int("qs_transport", 0) ? 1 : 0, theme_kit()->qs_pages); }
 
 /* which tiles are enabled, in palette order, capped. Returns the count. */
 static int qs_enabled(int ids[QT_COUNT], int cap){
@@ -566,7 +567,7 @@ static void qscfg_sw_cb(lv_event_t *e){
     lv_obj_t *sw = lv_event_get_target(e);
     int on = lv_obj_has_state(sw, LV_STATE_CHECKED) ? 1 : 0;
     if(id < 0){
-        if(on && qscfg_chosen() > QS_MAX_TILES - 1){
+        if(on && qscfg_chosen() > qs_total_cap(1, theme_kit()->qs_pages)){
             lv_obj_remove_state(sw, LV_STATE_CHECKED);
             ui_toast("Turn off a tile first");
             return;
