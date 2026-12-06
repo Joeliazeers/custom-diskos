@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 diskOS contributors */
-/* Off-device host test for dacinfo.c: the DAC screen's ring fill, rate line, ALSA stream scan and mode rule. */
+/* Off-device host test for dacinfo.c: the DAC screen's rate line, ALSA stream scan and mode rule. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,14 +15,6 @@ static int g_case_done;
 #define CASE_DONE() (g_case_done = 1)
 #define CHECK(cond, msg) do{ if(!(cond)){ fprintf(stderr, "    assert failed: %s (%s:%d)\n", msg, __FILE__, __LINE__); _exit(1); } }while(0)
 
-static void c_ring_clamps(void){
-    CHECK(dac_ring_permille(45, 90) == 500, "half volume is half the ring");
-    CHECK(dac_ring_permille(200, 90) == 1000, "above the cap is full");
-    CHECK(dac_ring_permille(90, 90) == 1000, "at the cap is full");
-    CHECK(dac_ring_permille(-5, 90) == 0 && dac_ring_permille(0, 90) == 0, "no volume is empty");
-    CHECK(dac_ring_permille(10, 0) == 0 && dac_ring_permille(10, -4) == 0, "no cap is empty");
-    CASE_DONE();
-}
 static void c_rate_text_formats(void){
     char b[64];
     dac_rate_text(b, sizeof b, 44100, 2);  CHECK(!strcmp(b, "44.1 kHz \xC2\xB7 2 ch"), "44.1 kHz and channels");
@@ -94,7 +86,6 @@ static void c_mode_wanted(void){
 
 int main(void){
     struct { const char *name; void (*fn)(void); } cases[] = {
-        {"ring_clamps",               c_ring_clamps},
         {"rate_text_formats",         c_rate_text_formats},
         {"rate_text_unknown",         c_rate_text_unknown},
         {"parse_running",             c_parse_running},

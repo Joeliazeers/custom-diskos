@@ -5,8 +5,6 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "screens.h"
-#include "ipc.h"
-#include "volcap.h"
 #include "config.h"
 #include "i18n.h"
 #include <stdio.h>
@@ -14,10 +12,7 @@
 
 int ui_label_set_changed(lv_obj_t *obj, const char *txt);   /* ui.c: a label's text only when its input changes */
 
-#define RING_D     348    /* the ring hugs the bezel; 8 px wide */
-#define RING_W     8
-
-static lv_obj_t *g_panel, *g_veil, *g_arc, *g_time, *g_row, *g_bicon, *g_btxt, *g_usb, *g_rate, *g_vol;
+static lv_obj_t *g_panel, *g_veil, *g_time, *g_row, *g_bicon, *g_btxt, *g_usb, *g_rate;
 static lv_timer_t *g_timer;
 static int g_on;                       /* the panel is up */
 static char g_clock[24];
@@ -43,14 +38,6 @@ static void paint_battery(void)
 
 static void paint_all(void)
 {
-    track_state_t st; ipc_get_state(&st);
-    int cap = vol_cap(cfg_get_int("max_vol", -1));
-    int vol = vol_clamp(st.volume, cap);
-    int permille = dac_ring_permille(vol, cap);
-    if(lv_arc_get_value(g_arc) != permille) lv_arc_set_value(g_arc, permille);
-    char v[16];
-    snprintf(v, sizeof v, "%s %d", tr("Vol"), vol);
-    ui_label_set_changed(g_vol, v);
     ui_label_set_changed(g_time, g_clock[0] ? g_clock : "--:--");
     paint_battery();
     int hz = 0, ch = 0;
@@ -107,7 +94,7 @@ void dacscreen_create(lv_obj_t *home_root)
 {
     if(g_timer){ lv_timer_delete(g_timer); g_timer = NULL; }
     saver_custom_bg_stop();   /* a rebuilt Home deletes the old panel and its image with it; drop the saver's bookkeeping */
-    g_panel = g_veil = g_arc = g_time = g_row = g_bicon = g_btxt = g_usb = g_rate = g_vol = NULL;
+    g_panel = g_veil = g_time = g_row = g_bicon = g_btxt = g_usb = g_rate = NULL;
     g_on = 0;
     if(!home_root) return;
 
@@ -121,7 +108,7 @@ void dacscreen_create(lv_obj_t *home_root)
     lv_obj_clear_flag(g_panel, LV_OBJ_FLAG_SCROLLABLE);       /* clickable: it takes the touches Home's carousel would */
     lv_obj_add_flag(g_panel, LV_OBJ_FLAG_HIDDEN);
 
-    g_veil = lv_obj_create(g_panel);                          /* a dark layer over the image so the ring and time stay readable */
+    g_veil = lv_obj_create(g_panel);                          /* a dark layer over the image so the time stays readable */
     lv_obj_remove_style_all(g_veil);
     lv_obj_set_size(g_veil, 360, 360);
     lv_obj_set_pos(g_veil, 0, 0);
@@ -130,20 +117,6 @@ void dacscreen_create(lv_obj_t *home_root)
     lv_obj_clear_flag(g_veil, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(g_veil, LV_OBJ_FLAG_HIDDEN);
 
-    g_arc = lv_arc_create(g_panel);
-    lv_obj_set_size(g_arc, RING_D, RING_D);
-    lv_obj_center(g_arc);
-    lv_arc_set_rotation(g_arc, 135);
-    lv_arc_set_bg_angles(g_arc, 0, 270);                      /* open at the bottom, like the volume dial */
-    lv_arc_set_range(g_arc, 0, 1000);
-    lv_arc_set_value(g_arc, 0);
-    lv_obj_set_style_arc_width(g_arc, RING_W, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(g_arc, RING_W, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(g_arc, TC(CONTROL_TRACK_STRONG), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(g_arc, TC(CONTROL_FILL), LV_PART_INDICATOR);
-    lv_obj_set_style_opa(g_arc, LV_OPA_TRANSP, LV_PART_KNOB);   /* a readout, not a control: no knob, no touch */
-    lv_obj_remove_flag(g_arc, LV_OBJ_FLAG_CLICKABLE);
-
     g_row = lv_obj_create(g_panel);                           /* battery glyph and percent, side by side */
     lv_obj_remove_style_all(g_row);
     lv_obj_set_size(g_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -151,23 +124,21 @@ void dacscreen_create(lv_obj_t *home_root)
     lv_obj_set_flex_align(g_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(g_row, 6, 0);
     lv_obj_clear_flag(g_row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(g_row, LV_ALIGN_TOP_MID, 0, 44);
+    lv_obj_align(g_row, LV_ALIGN_TOP_MID, 0, 72);
     g_bicon = mk_label(g_row, NULL, TC(TEXT_SECONDARY));      /* LVGL's default face carries the LV_SYMBOL_* glyphs */
     g_btxt  = mk_label(g_row, TF(UI_14), TC(TEXT_SECONDARY));
 
     g_time = mk_label(g_panel, TF(SAVER_CLOCK), TC(TEXT_PRIMARY));
-    lv_obj_align(g_time, LV_ALIGN_TOP_MID, 0, 96);
+    lv_obj_align(g_time, LV_ALIGN_TOP_MID, 0, 124);
 
     g_usb = mk_label(g_panel, TF(UI_20), TC(TEXT_PRIMARY));
     lv_label_set_text(g_usb, tr("USB DAC"));
-    lv_obj_align(g_usb, LV_ALIGN_TOP_MID, 0, 190);
+    lv_obj_align(g_usb, LV_ALIGN_TOP_MID, 0, 218);
 
     g_rate = mk_label(g_panel, TF(UI_16), TC(TEXT_SECONDARY));
-    lv_obj_align(g_rate, LV_ALIGN_TOP_MID, 0, 222);
+    lv_obj_align(g_rate, LV_ALIGN_TOP_MID, 0, 250);
     lv_obj_add_flag(g_rate, LV_OBJ_FLAG_HIDDEN);
 
-    g_vol = mk_label(g_panel, TF(UI_16), TC(TEXT_PRIMARY));
-    lv_obj_align(g_vol, LV_ALIGN_BOTTOM_MID, 0, -26);         /* the gap at the bottom of the ring */
 
     paint_battery();
     g_timer = lv_timer_create(tick_cb, 1000, NULL);

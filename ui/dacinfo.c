@@ -6,13 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-int dac_ring_permille(int vol, int cap)
-{
-    if(cap <= 0 || vol <= 0) return 0;
-    if(vol >= cap) return 1000;
-    return (int)((long)vol * 1000 / cap);
-}
-
 void dac_rate_text(char *out, size_t cap, int hz, int ch)
 {
     if(!out || cap == 0) return;
