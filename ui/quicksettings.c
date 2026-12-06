@@ -473,7 +473,7 @@ static void qs_page_scroll_cb(lv_event_t *e){
 }
 
 /* The enabled tiles ids[0..nt) over two pages (qs_page_of), rows of up to three on each, at y on the root. */
-static void qs_build_pages(lv_obj_t *root, const int *ids, int nt, int have_tr, int y){
+static void qs_build_pages(lv_obj_t *root, lv_obj_t *grab, const int *ids, int nt, int have_tr, int y){
     lv_obj_t *pg = lv_obj_create(root);
     lv_obj_remove_style_all(pg);
     lv_obj_set_pos(pg, 0, y);
@@ -511,9 +511,10 @@ static void qs_build_pages(lv_obj_t *root, const int *ids, int nt, int have_tr, 
         lv_obj_set_size(d, 6, 6);
         lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
-        lv_obj_align(d, LV_ALIGN_BOTTOM_MID, i ? 32 : -32, -12);   /* either side of the grabber: clear of the captions, with or without Playback controls */
+        lv_obj_align(d, LV_ALIGN_BOTTOM_MID, i ? 8 : -8, -13);   /* the two dots take the grabber's place: clear of the captions, with or without Playback controls */
     }
     qs_dots_paint(0);
+    if(grab) lv_obj_add_flag(grab, LV_OBJ_FLAG_HIDDEN);       /* the dots are the bottom indicator; a swipe up still closes the drawer */
 }
 
 /* Rebuild the whole panel from config. Called on every entry so customisation changes show at once. */
@@ -553,7 +554,7 @@ void quicksettings_build(void){
     if(have_tr){ build_transport(g_qs_root, y); y += H_TR + GAP; }
 
     if(theme_kit()->qs_pages && qs_pages_needed(nt, have_tr, 1) == 2){
-        qs_build_pages(g_qs_root, ids, nt, have_tr, y);      /* more than a page of tiles: two pages */
+        qs_build_pages(g_qs_root, grab, ids, nt, have_tr, y);      /* more than a page of tiles: two pages */
         if(nt > QS_TILES_MAX) nt = QS_TILES_MAX;             /* a theme hook only ever sees its six */
     }else{
     int placed = 0;
