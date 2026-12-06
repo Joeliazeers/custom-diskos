@@ -37,3 +37,4 @@ tests/plmatch_test
 tests/volcap_test
 tests/qspage_test
 tests/dacinfo_test
+tests/btmedia_test
