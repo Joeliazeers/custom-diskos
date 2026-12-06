@@ -28,3 +28,10 @@ tests/playstate_test
 # UI and FreeType build products
 mq_ui
 third_party/out/
+tests/argb_resample_test
+tests/cover_backdrop_test
+tests/genbox_test
+tests/lyrline_test
+tests/np_time_test
+tests/plmatch_test
+tests/volcap_test
