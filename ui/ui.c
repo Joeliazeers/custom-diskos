@@ -3095,7 +3095,7 @@ static void receiver_view_tick(lv_timer_t *timer){
 #ifdef DISKOS_RX_SEAM   /* emulator only: the hidden rx_fake=<scene> key stands in for an AirPlay sender (scenes: ui_host_receiver) */
     { static char last[24]; const char *f = cfg_get_str("rx_fake", "");
       if(strcmp(f, last)){ snprintf(last, sizeof last, "%s", f); if(f[0]) ui_host_receiver(f); else g_rxh.on = 0; }
-      if(g_rxh.on && !sharp_cover_get()) sharp_cover_seam_install(); }
+      if(g_rxh.on && !sharp_cover_get() && !cfg_get_int("rx_seam_nosharp", 0)) sharp_cover_seam_install(); }
 #endif
     receiver_snapshot r; rx_snapshot(&r);
     if(g_rx_dlg && !rx_exit_needs_confirm()) rx_exit_close();   /* reception ended another way: no stale prompt */

@@ -231,6 +231,11 @@ static unsigned g_vwant_gen;             /* under g_vmu */
 #define SHARP_RX_PATH "\x01receiver"      /* the sharp source while an AirPlay cover is it (never a real path) */
 static receiver_art_key g_vrx_key;       /* UI thread: the receiver cover the sharp source is for */
 static receiver_art_key g_vwant_rx;      /* under g_vmu: the key of the pending receiver request */
+/* The sender's cover file can still be missing or being written when its notice arrives (ipc.c binds by receipt), so a
+ * failed receiver decode is asked again every 700 ms for about ten seconds, not three times in a row within half a second. */
+#define VIN_RX_RETRIES 14
+#define VIN_RX_GAP_MS 700
+static int64_t g_vrx_retry_at;           /* UI thread: not before this (CLOCK_MONOTONIC ms) */
 static int64_t g_vwant_deadline;         /* under g_vmu: CLOCK_MONOTONIC ms, fixed when the request was posted */
 static int g_vfails;                     /* UI thread: failed attempts for the current track (retry limit) */
 #define VIN_RETRIES 3
@@ -378,7 +383,8 @@ void sharp_cover_set_receiver(const receiver_art_key *key)
     if(mine && receiver_art_equal(&g_vrx_key, key)) return;
     sharp_cover_invalidate();
     snprintf(g_vpath, sizeof g_vpath, "%s", SHARP_RX_PATH);
-    g_vrx_key = *key;
+    g_vrx_key = *key; g_vrx_retry_at = 0;
+    fprintf(stderr, "rx sharp: new cover key item=%u\n", (unsigned)key->item); fflush(stderr);
     pthread_mutex_lock(&g_vmu);
     memset(&g_vpicture, 0, sizeof g_vpicture);
     g_vpicture.length = 1;               /* a request needs a non-empty identity; the receiver's own key is what counts */
@@ -446,6 +452,11 @@ static void vinyl_poll(lv_timer_t *t)
     lv_timer_pause(t);
     if (!sharp_retained()) { free(buf); g_vasked_gen = ~0u; return; }   /* nobody keeps it now: a later demand asks again */
     if (!buf) {
+        if (!strcmp(g_vpath, SHARP_RX_PATH)) {
+            fprintf(stderr, "rx sharp: decode %d failed\n", g_vfails + 1); fflush(stderr);
+            if (++g_vfails < VIN_RX_RETRIES) { g_vasked_gen = ~0u; g_vrx_retry_at = vin_now_ms() + VIN_RX_GAP_MS; }
+            return;
+        }
         if (++g_vfails < VIN_RETRIES) g_vasked_gen = ~0u;
         return;                         /* retry only on another visible demand */
     }
@@ -468,6 +479,7 @@ void sharp_cover_request(void)
 {
     if (!g_vpath[0] || g_vawait_identity || !g_vpicture.length ||
         !sharp_retained() || g_vbuf_valid || g_vasked_gen == g_vgen) return;
+    if (!strcmp(g_vpath, SHARP_RX_PATH) && vin_now_ms() < g_vrx_retry_at) return;   /* waiting out the gap after a failed decode */
     if (!g_vpoll) g_vpoll = lv_timer_create(vinyl_poll, 150, NULL);
     if (!g_vpoll) { if (++g_vfails >= VIN_RETRIES) g_vasked_gen = g_vgen; return; }
     lv_timer_pause(g_vpoll);
