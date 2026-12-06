@@ -62,6 +62,7 @@ typedef struct {
 } cu_t;
 static cu_t g_cu;                /* the lock screen's */
 static cu_t g_cp;                /* the settings Preview's (slice 17d): the same builder on another parent, with the draft as the model */
+static cu_t g_dac;               /* the Stock USB DAC panel's background: the image alone, no overlays, no weather hold */
 static int g_cfg_style = -1;     /* the saver_style last laid out, so a tick re-lays-out only when it changes */
 static int g_cu_msg;             /* a fallback happened: one message is due on the next wake */
 static int cu_on(void){ return g_cu.box != NULL; }
@@ -716,6 +717,7 @@ static int cu_start(cu_t *c, lv_obj_t *parent, const custom_ov_t *model, int sav
     lv_obj_center(img);
     c->box = box; c->img = img;
     c->lang = i18n_lang();
+    if(!model) return 1;   /* image only (the DAC panel draws its own text): no overlay group, feed or weather hold */
     custom_ov_data_t d;
     custom_ov_feed_current(c->lang, &d);
     c->grp = custom_ov_group_create(box, model, c->lang, &d);
@@ -739,6 +741,25 @@ int saver_custom_preview_start(lv_obj_t *parent)
     return ok;
 }
 void saver_custom_preview_stop(void){ cu_stop(&g_cp); }
+
+/* The USB DAC panel's background: the installed Custom image (still or GIF, with its alpha) in its own container, under whatever
+ * the parent draws next. Only while the active saver is Custom and the image passes the saver's checks; else 0 and nothing built. */
+/* The box can die with its parent (Home is rebuilt on a theme or language change): forget it, so a later stop never deletes twice. */
+static void bg_gone_cb(lv_event_t *e)
+{
+    (void)e;
+    g_dac.box = g_dac.img = NULL;
+    cu_free_still(&g_dac);
+}
+int saver_custom_bg_start(lv_obj_t *parent)
+{
+    if(g_dac.box) return 1;
+    if(!cu_start(&g_dac, parent, NULL, 0)) return 0;
+    lv_obj_add_event_cb(g_dac.box, bg_gone_cb, LV_EVENT_DELETE, NULL);
+    lv_obj_move_to_index(g_dac.box, 0);
+    return 1;
+}
+void saver_custom_bg_stop(void){ cu_stop(&g_dac); }
 int saver_custom_preview_on(void){ return g_cp.box != NULL; }
 
 /* The style to lay out for the configured one. Custom builds its container when the lit saver is on screen and the

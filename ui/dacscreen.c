@@ -17,7 +17,7 @@ int ui_label_set_changed(lv_obj_t *obj, const char *txt);   /* ui.c: a label's t
 #define RING_D     348    /* the ring hugs the bezel; 8 px wide */
 #define RING_W     8
 
-static lv_obj_t *g_panel, *g_arc, *g_time, *g_row, *g_bicon, *g_btxt, *g_usb, *g_rate, *g_vol;
+static lv_obj_t *g_panel, *g_veil, *g_arc, *g_time, *g_row, *g_bicon, *g_btxt, *g_usb, *g_rate, *g_vol;
 static lv_timer_t *g_timer;
 static int g_on;                       /* the panel is up */
 static char g_clock[24];
@@ -66,7 +66,14 @@ void dacscreen_tick(void)
     int want = dac_mode_wanted(ui_detect_source_mode(), cfg_get_int("dac_screen_force", 0));   /* dac_screen_force: hidden test seam */
     if(want != g_on){
         g_on = want;
-        if(want) lv_obj_remove_flag(g_panel, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_panel, LV_OBJ_FLAG_HIDDEN);
+        if(want){
+            int img = saver_custom_bg_start(g_panel);              /* the saver's Custom image when it is the chosen style, else plain black */
+            if(img) lv_obj_remove_flag(g_veil, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_veil, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(g_panel, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(g_panel, LV_OBJ_FLAG_HIDDEN);
+            saver_custom_bg_stop();                                /* nothing left running behind a hidden panel */
+        }
     }
     if(g_on) paint_all();
 }
@@ -99,7 +106,8 @@ static lv_obj_t *mk_label(lv_obj_t *parent, const lv_font_t *font, lv_color_t co
 void dacscreen_create(lv_obj_t *home_root)
 {
     if(g_timer){ lv_timer_delete(g_timer); g_timer = NULL; }
-    g_panel = g_arc = g_time = g_row = g_bicon = g_btxt = g_usb = g_rate = g_vol = NULL;
+    saver_custom_bg_stop();   /* a rebuilt Home deletes the old panel and its image with it; drop the saver's bookkeeping */
+    g_panel = g_veil = g_arc = g_time = g_row = g_bicon = g_btxt = g_usb = g_rate = g_vol = NULL;
     g_on = 0;
     if(!home_root) return;
 
@@ -112,6 +120,15 @@ void dacscreen_create(lv_obj_t *home_root)
     lv_obj_set_style_bg_opa(g_panel, LV_OPA_COVER, 0);
     lv_obj_clear_flag(g_panel, LV_OBJ_FLAG_SCROLLABLE);       /* clickable: it takes the touches Home's carousel would */
     lv_obj_add_flag(g_panel, LV_OBJ_FLAG_HIDDEN);
+
+    g_veil = lv_obj_create(g_panel);                          /* a dark layer over the image so the ring and time stay readable */
+    lv_obj_remove_style_all(g_veil);
+    lv_obj_set_size(g_veil, 360, 360);
+    lv_obj_set_pos(g_veil, 0, 0);
+    lv_obj_set_style_bg_color(g_veil, TC(CANVAS), 0);
+    lv_obj_set_style_bg_opa(g_veil, LV_OPA_50, 0);
+    lv_obj_clear_flag(g_veil, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_veil, LV_OBJ_FLAG_HIDDEN);
 
     g_arc = lv_arc_create(g_panel);
     lv_obj_set_size(g_arc, RING_D, RING_D);

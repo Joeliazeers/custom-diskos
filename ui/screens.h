@@ -73,6 +73,8 @@ void custom_preview_leave(void);               /* screenmgr.c, on every exit: ST
 void custom_preview_dark(void);                /* saver_dark(): the panel went dark, STOP now; the first lit draw builds it again */
 int  saver_custom_preview_start(lv_obj_t *parent);   /* saver.c: the saved image + overlays of the DRAFT on parent; 0 = no usable saved image */
 void saver_custom_preview_stop(void);
+int  saver_custom_bg_start(lv_obj_t *parent);   /* saver.c: the active Custom image alone (no overlays) as the bottom child of parent; 0 = none usable */
+void saver_custom_bg_stop(void);
 int  saver_custom_preview_on(void);
 void datetime_create(lv_obj_t *root);  /* SCR_DATETIME: set the date + time by hand (datetime.c) */
 void datetime_refresh(void);           /* rebuilt from the current time on each show */
