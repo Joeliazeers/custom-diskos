@@ -36,3 +36,4 @@ tests/np_time_test
 tests/plmatch_test
 tests/volcap_test
 tests/qspage_test
+tests/dacinfo_test
