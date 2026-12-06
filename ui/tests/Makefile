@@ -24,6 +24,9 @@ np_time_test: ../np_time.c np_time_test.c ../np_time.h
 volcap_test: ../volcap.c volcap_test.c ../volcap.h
 	$(CC) $(CFLAGS) -I.. ../volcap.c volcap_test.c -o $@
 
+qspage_test: ../qspage.c qspage_test.c ../qspage.h
+	$(CC) $(CFLAGS) -I.. ../qspage.c qspage_test.c -o $@
+
 cover_backdrop_test: ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c ../cover_backdrop.h
 	$(CC) $(CFLAGS) -I.. ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c -o $@
 
@@ -37,7 +40,7 @@ plmatch_test: ../plmatch.c plmatch_test.c ../plmatch.h
 	$(CC) $(CFLAGS) -I.. ../plmatch.c plmatch_test.c -o $@
 
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -55,6 +58,8 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test cove
 	./genbox_test
 	@echo "--- plmatch ---"
 	./plmatch_test
+	@echo "--- qspage ---"
+	./qspage_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test volcap_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test
