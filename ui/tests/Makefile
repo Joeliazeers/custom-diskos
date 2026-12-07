@@ -42,6 +42,9 @@ plcover_test: ../plcover.c plcover_test.c ../plcover.h
 cthumbcache_test: ../cthumbcache.c cthumbcache_test.c ../cthumbcache.h
 	$(CC) $(CFLAGS) -I.. ../cthumbcache.c cthumbcache_test.c -o $@
 
+stocktile_test: ../stock_tile_playlist.c stocktile_test.c ../stock_tile_playlist.h
+	$(CC) $(CFLAGS) -I.. ../stock_tile_playlist.c stocktile_test.c -o $@
+
 cover_backdrop_test: ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c ../cover_backdrop.h
 	$(CC) $(CFLAGS) -I.. ../cover_backdrop.c ../argb_resample.c cover_backdrop_test.c -o $@
 
@@ -55,7 +58,7 @@ plmatch_test: ../plmatch.c plmatch_test.c ../plmatch.h
 	$(CC) $(CFLAGS) -I.. ../plmatch.c plmatch_test.c -o $@
 
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test stocktile_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -85,6 +88,8 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test cove
 	./plcover_test
 	@echo "--- cthumbcache ---"
 	./cthumbcache_test
+	@echo "--- stocktile ---"
+	./stocktile_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test stocktile_test

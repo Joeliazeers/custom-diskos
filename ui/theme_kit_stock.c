@@ -20,6 +20,7 @@
 #include "cover_backdrop.h"
 #include "genbox.h"
 #include "dacscreen.h"
+#include "stock_tile_playlist.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +30,7 @@ lv_obj_t *kit_edge_header(lv_obj_t *root, const char *title, lv_event_cb_t back_
 
 /* ---- FiiO's pictures, from the device's own firmware ---- */
 #define STOCK_IMG_DIR "/usr/project/config/img/"
-enum { IMG_FILES, IMG_PLAYING, IMG_STREAMING, IMG_CATEGORY, IMG_SETTINGS, IMG_COUNT };
+enum { IMG_FILES, IMG_PLAYING, IMG_STREAMING, IMG_CATEGORY, IMG_SETTINGS, IMG_PLAYLISTS, IMG_COUNT };
 static struct { const char *rel; lv_image_dsc_t dsc; int tried; lv_image_dsc_t small; int small_tried;
                 lv_image_dsc_t large; int large_tried; } g_img[IMG_COUNT] = {
     [IMG_FILES]     = { "apps/launcher/file_p.png" },
@@ -37,12 +38,22 @@ static struct { const char *rel; lv_image_dsc_t dsc; int tried; lv_image_dsc_t s
     [IMG_STREAMING] = { "apps/launcher/streaming_media_p.png" },
     [IMG_CATEGORY]  = { "apps/launcher/all_songs_p.png" },
     [IMG_SETTINGS]  = { "apps/launcher/setting_p.png" },
+    [IMG_PLAYLISTS] = { NULL },   /* not in the firmware: drawn by us, built into the program (stock_tile_playlist.c) */
 };
-/* decoded once and kept (five ~80 KB icons); NULL = the file is missing or unreadable */
+/* decoded once and kept (six ~80 KB icons); NULL = the file is missing or unreadable */
 static const lv_image_dsc_t *stock_img(int i){
     if(i < 0 || i >= IMG_COUNT) return NULL;
     if(g_img[i].tried) return g_img[i].dsc.data ? &g_img[i].dsc : NULL;
     g_img[i].tried = 1;
+    if(i == IMG_PLAYLISTS){                                /* the built-in picture: read-only data, never freed */
+        lv_image_dsc_t *e = &g_img[i].dsc;
+        e->header.magic = LV_IMAGE_HEADER_MAGIC;
+        e->header.cf = LV_COLOR_FORMAT_ARGB8888;
+        e->header.w = STOCK_TILE_PLAYLIST_W; e->header.h = STOCK_TILE_PLAYLIST_H; e->header.stride = STOCK_TILE_PLAYLIST_W * 4;
+        e->data_size = sizeof stock_tile_playlist_px;
+        e->data = stock_tile_playlist_px;
+        return e;
+    }
     char path[160];
     snprintf(path, sizeof path, STOCK_IMG_DIR "%s", g_img[i].rel);
     int w = 0, h = 0;
@@ -228,6 +239,7 @@ static void car_dress(lv_obj_t *btn, int img, const char *caption, const char *f
 }
 static void car_files_cb(lv_event_t *e){ (void)e; folderbrowser_open(); }
 static void car_screen_cb(lv_event_t *e){ screen_show((int)(intptr_t)lv_event_get_user_data(e)); }
+static void car_playlists_cb(lv_event_t *e){ (void)e; library_open_playlists(); screen_show(SCR_LIBRARY); }
 static lv_obj_t *car_new(lv_event_cb_t cb, void *ud, const char *action){
     lv_obj_t *b = lv_button_create(g_car);
     lv_obj_remove_style_all(b);
@@ -257,11 +269,12 @@ static void stock_home(const home_parts_t *p){
     lv_obj_add_event_cb(g_car, car_scroll_cb, LV_EVENT_SCROLL, NULL);
     kit_keep(g_car);
 
-    /* stock's order: Browse files, Now playing, Streaming, Category, Settings */
+    /* stock's order: Browse files, Now playing, Streaming, Category, Settings; ours: Playlists between Category and Settings */
     car_dress(car_new(car_files_cb, NULL, "home.files"), IMG_FILES, "Browse files", LV_SYMBOL_DIRECTORY);
     car_dress(p->np, IMG_PLAYING, "Now playing", LV_SYMBOL_PLAY);
     car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_APPS, "home.apps"), IMG_STREAMING, "Streaming", LV_SYMBOL_WIFI);
     car_dress(p->library, IMG_CATEGORY, "Category", LV_SYMBOL_AUDIO);
+    car_dress(car_new(car_playlists_cb, NULL, "home.playlists"), IMG_PLAYLISTS, "Playlists", LV_SYMBOL_LIST);
     car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_SETTINGS, "home.settings"), IMG_SETTINGS, "Settings",
               LV_SYMBOL_SETTINGS);
 

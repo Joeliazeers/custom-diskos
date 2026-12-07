@@ -313,6 +313,9 @@ int library_back(void){
     if(g_deeplink && g_view==VIEW_ARTISTS){   /* a deep-linked artist drill moved to Artists by the Artist setting: Back still leaves to the hub */
         g_deeplink=0; g_view=VIEW_MENU; g_drill_kind=0; place_forget(); library_reload(); return 0;
     }
+    if(g_deeplink && g_view==VIEW_PLAYLISTS){   /* opened from Home's Playlists tile: Back leaves Library for Home */
+        g_deeplink=0; g_view=VIEW_MENU; g_drill_kind=0; place_forget(); library_reload(); return 0;
+    }
     if(g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT){ g_view=VIEW_HISTORY; library_reload(); return 1; }  /* stats -> History */
     if(g_view!=VIEW_MENU){ g_view=VIEW_MENU; library_reload(); return 1; }
     return 0;
@@ -1123,6 +1126,10 @@ void library_open_album(const char *name){
 }
 void library_open_artist(const char *name){
     g_reset_top=0; g_view=VIEW_GROUP; g_drill_kind=2; g_scope_lvl=0; g_scope_from_albums=0; g_deeplink=1; snprintf(g_drill, MDB_STR, "%s", name); place_forget(); library_reload();
+}
+/* Home's Playlists tile: the playlist list straight away; Back returns to Home (not to the category list). */
+void library_open_playlists(void){
+    g_reset_top=0; g_view=VIEW_PLAYLISTS; g_drill_kind=0; g_scope_lvl=0; g_scope_from_albums=0; g_deeplink=1; place_forget(); library_reload();
 }
 
 /* ---- rim-scroll alphabet hint: a big centred letter shown while flying through
