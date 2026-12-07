@@ -279,12 +279,12 @@ static void mini_dress(const home_parts_t *p){
     if(p->np_glyph){ lv_obj_set_style_text_font(p->np_glyph, TF(UI_14), 0); kit_keep(p->np_glyph); }
     if(p->np_title){
         lv_obj_set_x(p->np_title, 6 + MINI_COVER + 8);
-        lv_obj_set_style_text_font(p->np_title, TF(USER_14), 0);
+        lv_obj_set_style_text_font(p->np_title, TF(UI_14), 0);      /* Stock's device face (15 px) with the CJK chain behind it */
         kit_keep(p->np_title);
     }
     if(p->np_artist){
         lv_obj_set_x(p->np_artist, 6 + MINI_COVER + 8);
-        lv_obj_set_style_text_font(p->np_artist, TF(USER_14), 0);
+        lv_obj_set_style_text_font(p->np_artist, TF(UI_12), 0);     /* 13 px */
         lv_obj_set_style_text_color(p->np_artist, TC(TEXT_SECONDARY), 0);
         kit_keep(p->np_artist);
     }

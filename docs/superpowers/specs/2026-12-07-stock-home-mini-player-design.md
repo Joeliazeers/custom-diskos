@@ -73,11 +73,12 @@ top of Home, and wants the tile icons and page dots a little smaller to make roo
   stock Now Playing tile recoloured (`playlist_purple_p.png`, embedded as `stock_tile_playlist.c`). The centre icon is about 13 %
   smaller (scale 294 to 255), the side icons 136 to 118, the dots 5 px, and the carousel sits 9 px lower.
 - **Mini player:** the Home Now Playing capsule restyled by `mini_dress` (theme_kit_stock.c): a 224 x 40 pill at (68, 44), a
-  28 px round cover, title and artist in the 14 px user face, and a 28 px white key. It is shown only while Home's progress hook
+  28 px round cover, the title in Stock's 15 px face over the artist in its 13 px face (both with the CJK chain behind them), and a 28 px white key. It is shown only while Home's progress hook
   reports a track. Paused dims the cover (kit flag `home_np_dims_paused`, applied in `home.c` from the player state and at once
   from the key's tap).
-- **Changed from the mockup:** the pill is 40 px high and both lines are 14 px (not 36 px / 13 / 10 px): the device has no
-  Japanese-capable face smaller than 14 px.
+- **Changed from the mockup:** the pill is 40 px high with 15 px / 13 px text (the mockup had 36 px with 13 / 10 px), so the
+  Disc's real faces fit. First built with the 16 px user face for both lines; the owner asked for it a little smaller, and
+  Stock's UI_14 / UI_12 faces turned out to carry the CJK fallback too.
 - **Verified:** host tests and `check-theme` pass. In the emulator: no track hides the pill; a playing song shows cover, title,
   artist and a pause key; the key pauses (cover dims, key shows play) and resumes; the pill opens Now Playing; it is back after
   returning to Home; Quick Settings opens over Home; the default theme's Home is unchanged.
