@@ -17,10 +17,10 @@ static void test_corners_are_transparent(void){
     CHECK(px(0, 0)[3] == 0, "top-left corner is transparent");
     CHECK(px(STOCK_TILE_PLAYLIST_W - 1, STOCK_TILE_PLAYLIST_H - 1)[3] == 0, "bottom-right corner is transparent");
 }
-static void test_body_is_opaque_teal_in_bgra_order(void){
+static void test_body_is_opaque_purple_in_bgra_order(void){
     const unsigned char *p = px(60, 100);
     CHECK(p[3] >= 250, "a point inside the tile body is opaque");
-    CHECK(abs(p[0] - 168) <= 2 && abs(p[1] - 196) <= 2 && abs(p[2] - 32) <= 2, "bytes are B,G,R,A: teal is (168,196,32), not swapped to purple");
+    CHECK(abs(p[0] - 197) <= 2 && abs(p[1] - 91) <= 2 && abs(p[2] - 177) <= 2, "bytes are B,G,R,A: purple is (197,91,177), not swapped (R and B differ by 20)");
 }
 static void test_glyph_is_opaque_white(void){
     const unsigned char *p = px(73, 71);
@@ -28,7 +28,7 @@ static void test_glyph_is_opaque_white(void){
 }
 int main(void){
     test_size_matches_the_stock_tiles(); test_corners_are_transparent();
-    test_body_is_opaque_teal_in_bgra_order(); test_glyph_is_opaque_white();
+    test_body_is_opaque_purple_in_bgra_order(); test_glyph_is_opaque_white();
     if(g_fail){ fprintf(stderr, "stocktile_test: FAILED\n"); return 1; }
     printf("stocktile_test: all passed\n"); return 0;
 }

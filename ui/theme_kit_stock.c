@@ -70,7 +70,7 @@ static const lv_image_dsc_t *stock_img(int i){
 
 /* A side item's picture, shrunk once (area average over premultiplied colour, so edges keep no dark fringe). Drawing it
  * at rest is a plain copy; LVGL resampling it on every frame is what made Home and every slide over it stutter. */
-#define CAR_REST_SCALE 136            /* 256 - 120: a neighbour's size, as car_shape() puts it */
+#define CAR_REST_SCALE 118            /* 256 - 138: a neighbour's size, as car_shape() puts it */
 /* One cached copy of picture i at scale/256 of its size (made once by argb_resample); the full picture if it can't be. */
 static const lv_image_dsc_t *stock_img_copy(int i, int scale, lv_image_dsc_t *d, int *tried){
     const lv_image_dsc_t *big = stock_img(i);
@@ -93,8 +93,8 @@ static const lv_image_dsc_t *stock_img_small(int i){
     if(i < 0 || i >= IMG_COUNT) return NULL;
     return stock_img_copy(i, CAR_REST_SCALE, &g_img[i].small, &g_img[i].small_tried);
 }
-/* the centre item's picture, a little larger than FiiO's (146x143 -> 168x164, inside CAR_ITEM_W) */
-#define CAR_CENTER_SCALE 294
+/* the centre item's picture, a little smaller than FiiO's now (146x143 -> 146x142, inside CAR_ITEM_W) */
+#define CAR_CENTER_SCALE 255
 static const lv_image_dsc_t *stock_img_large(int i){
     if(i < 0 || i >= IMG_COUNT) return NULL;
     return stock_img_copy(i, CAR_CENTER_SCALE, &g_img[i].large, &g_img[i].large_tried);
@@ -223,7 +223,7 @@ static void car_dress(lv_obj_t *btn, int img, const char *caption, const char *f
     }
     lv_obj_clear_flag(pic, LV_OBJ_FLAG_CLICKABLE);
     if(d) lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 0);
-    else lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 82 - 22);   /* a symbol sits on the centre picture's middle line */
+    else lv_obj_align(pic, LV_ALIGN_TOP_MID, 0, 71 - 22);   /* a symbol sits on the centre picture's middle line */
     kit_keep(pic);
     int k = car_find(btn);
     if(k < 0 && g_car_n < CAR_MAX) k = g_car_n++;
@@ -233,7 +233,7 @@ static void car_dress(lv_obj_t *btn, int img, const char *caption, const char *f
     lv_obj_set_style_text_font(cap, TF(UI_20), 0);
     lv_obj_set_style_text_color(cap, TC(TEXT_PRIMARY), 0);
     lv_obj_clear_flag(cap, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 176);   /* under the enlarged centre picture (164 px) */
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 154);   /* under the centre picture (142 px) */
     kit_keep(cap);
     if(k >= 0) g_car_cap[k] = cap;
 }
@@ -256,7 +256,7 @@ static void stock_home(const home_parts_t *p){
     g_car = lv_obj_create(p->root);
     lv_obj_remove_style_all(g_car);
     lv_obj_set_size(g_car, 360, CAR_ITEM_H + 60);
-    lv_obj_set_pos(g_car, 0, 76);
+    lv_obj_set_pos(g_car, 0, 85);                      /* below the mini player */
     lv_obj_set_flex_flow(g_car, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_left(g_car, (360 - CAR_ITEM_W) / 2, 0);
     lv_obj_set_style_pad_right(g_car, (360 - CAR_ITEM_W) / 2, 0);
@@ -269,12 +269,13 @@ static void stock_home(const home_parts_t *p){
     lv_obj_add_event_cb(g_car, car_scroll_cb, LV_EVENT_SCROLL, NULL);
     kit_keep(g_car);
 
-    /* stock's order: Browse files, Now playing, Streaming, Category, Settings; ours: Playlists between Category and Settings */
+    /* ours: Browse files, Playlists (in Now playing's old slot, in its purple), Streaming, Category, Settings; Now playing is
+     * the mini player above the carousel instead */
     car_dress(car_new(car_files_cb, NULL, "home.files"), IMG_FILES, "Browse files", LV_SYMBOL_DIRECTORY);
-    car_dress(p->np, IMG_PLAYING, "Now playing", LV_SYMBOL_PLAY);
+    lv_obj_t *pl_btn = car_new(car_playlists_cb, NULL, "home.playlists");
+    car_dress(pl_btn, IMG_PLAYLISTS, "Playlists", LV_SYMBOL_LIST);
     car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_APPS, "home.apps"), IMG_STREAMING, "Streaming", LV_SYMBOL_WIFI);
     car_dress(p->library, IMG_CATEGORY, "Category", LV_SYMBOL_AUDIO);
-    car_dress(car_new(car_playlists_cb, NULL, "home.playlists"), IMG_PLAYLISTS, "Playlists", LV_SYMBOL_LIST);
     car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_SETTINGS, "home.settings"), IMG_SETTINGS, "Settings",
               LV_SYMBOL_SETTINGS);
 
@@ -286,18 +287,19 @@ static void stock_home(const home_parts_t *p){
     for(int k = 0; k < g_car_n; k++){
         lv_obj_t *dot = g_car_dot[k] = lv_obj_create(p->root);
         lv_obj_remove_style_all(dot);
-        lv_obj_set_size(dot, 6, 6);
+        lv_obj_set_size(dot, 5, 5);
         lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(dot, TC(PAGE_DOT_INACTIVE), 0);
         lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_pos(dot, 180 - 3 + (k * 2 - (g_car_n - 1)) * 8, 300 - 3);   /* 16 px between centres */
+        lv_obj_set_pos(dot, 180 - 2 + (k * 2 - (g_car_n - 1)) * 7, 301 - 2);   /* 14 px between centres */
         kit_keep(dot);
     }
 
-    /* open on Now playing, like stock after a track has played */
+    if(p->np) lv_obj_add_flag(p->np, LV_OBJ_FLAG_HIDDEN);   /* the mini player takes it over (next step) */
+    /* open on Playlists, the old Now playing slot */
     lv_obj_update_layout(g_car);
-    lv_obj_scroll_to_view(p->np, LV_ANIM_OFF);
+    lv_obj_scroll_to_view(pl_btn, LV_ANIM_OFF);
     car_shape(g_car);
     dacscreen_create(p->root);                         /* last child: the USB DAC panel covers Home while the Disc is a sound card */
 }
