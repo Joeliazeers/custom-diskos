@@ -1139,6 +1139,7 @@ const theme_kit_t theme_kit_stock = {
     .home_progress = stock_home_progress,
     .home_np_dims_paused = 1,
     .back_arrow_hidden = 1,
+    .list_h = 236,   /* ends at y 306: row text at x 53 is still on the panel */
     .nowplaying = stock_np,
     .np_progress = stock_np_progress,
     .receiver = stock_receiver,

@@ -753,6 +753,14 @@ static const char *VIEW_TITLE[] = { "Library","Songs","Albums","Artists","Playli
 /* keep VIEW_TITLE[] in lockstep with the view enum so VIEW_TITLE[g_view] can't read out of bounds */
 _Static_assert(sizeof(VIEW_TITLE)/sizeof(VIEW_TITLE[0]) == VIEW_COUNT, "VIEW_TITLE must have one entry per view");
 
+/* Recently Added waits for the file times: rebuild the view once they are in. */
+static lv_timer_t *g_added_wait;
+static void added_wait_cb(lv_timer_t *t){
+    if(g_view==VIEW_ADDED && mdb_added_pending()) return;
+    lv_timer_delete(t); g_added_wait = NULL;
+    if(g_view==VIEW_ADDED) library_reload();
+}
+static void added_wait_start(void){ if(!g_added_wait) g_added_wait = lv_timer_create(added_wait_cb, 100, NULL); }
 static void library_reload_read(void){
     if(!g_list) return;
     int keep_y = 0;                /* the grid keeps its own place across a rebuild (return from a playlist) */
@@ -898,6 +906,7 @@ static void library_reload_read(void){
         if(need < 0 || need > MDB_ADDED_MAX) need = MDB_ADDED_MAX;
         lib_ensure_fav_cap(need);
         int n = mdb_added(g_favs, g_fav_cap);
+        if(n==MDB_ADDED_WAIT){ empty_label(tr("Loading...")); added_wait_start(); return; }
         if(n<=0){ empty_label(tr("Nothing added yet")); return; }
         g_count=n; fill_start(n);   /* newest albums first, tracks in order -> no Play-All header, no A-Z */
     } else { /* VIEW_PLAYLISTS */
@@ -1226,7 +1235,7 @@ void library_create(lv_obj_t *root){
 
     g_list = lv_obj_create(root);
     lv_obj_remove_style_all(g_list);
-    lv_obj_set_pos(g_list, 30, LIST_Y); lv_obj_set_size(g_list, 286, LIST_H);
+    lv_obj_set_pos(g_list, 30, LIST_Y); lv_obj_set_size(g_list, 286, theme_kit()->list_h ? theme_kit()->list_h : LIST_H);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_bottom(g_list, 44, 0);   /* round bottom bezel */
     lv_obj_set_style_pad_row(g_list, 4, 0);

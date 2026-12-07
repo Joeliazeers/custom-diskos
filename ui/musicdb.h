@@ -222,7 +222,9 @@ int  mdb_stats_count(int by_recent);
 int  mdb_mostplayed(mdb_song_t *out, int cap);     /* songs by play count desc */
 int  mdb_recent(mdb_song_t *out, int cap);         /* songs by last-played desc */
 #define MDB_ADDED_MAX 100
+#define MDB_ADDED_WAIT (-2)                        /* mdb_added: the file times are still being read */
 int  mdb_added(mdb_song_t *out, int cap);          /* songs of the newest-written albums, albums together, at most MDB_ADDED_MAX */
+int  mdb_added_pending(void);                       /* 1 while that reading runs */
 int  mdb_unfavorite(int love_id);                   /* remove by MY_LOVE.ID */
 int  mdb_playlist_sync_registry(void);   /* reconcile PLAYLIST_INFO with stock's CUSTOM_PLAYLIST_INDEX; 2 = synced, 1 = no index, 0 = failed */
 int  mdb_playlist_num(void);   /* count of playlists (to size a dynamic buffer, no fixed cap) */

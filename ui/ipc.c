@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui_wake.h"
 /* Copyright (C) 2026 diskOS contributors */
+#include "artbind.h"
 #include "ipc.h"
 #include "receiver.h"
 #include "path_nosymlink.h"
@@ -333,6 +334,7 @@ static int stock_a2_normalize(const char *src, int len, char *out, int cap){
 static ipc_receiver_meta g_receiver_meta;
 static receiver_art_key g_receiver_art;
 static uint64_t g_receiver_art_revision;
+static artbind_t g_artbind;                 /* a cover notice that came before the first song (g_recov_mu) */
 static char g_receiver_ids[2][32];
 static uint64_t g_receiver_fields[3];
 static uint64_t g_receiver_arm, g_receiver_session;
@@ -357,6 +359,7 @@ static int receiver_owned_locked(void){
         g_arm_ack==g_receiver_arm;
 }
 static void receiver_clear_locked(void){
+    artbind_reset(&g_artbind);
     g_receiver_arm=0; g_receiver_selected=0;
     memset(&g_receiver_meta,0,sizeof g_receiver_meta);
     memset(g_receiver_ids,0,sizeof g_receiver_ids); memset(g_receiver_fields,0,sizeof g_receiver_fields);
@@ -582,7 +585,16 @@ static int receiver_parse(const char *payload,int len){
         }
         memcpy(g_receiver_ids,ids,sizeof ids); memcpy(g_receiver_fields,hashes,sizeof hashes);
     }
-    g_receiver_meta=next; return 1;
+    if(next.item_revision!=g_receiver_meta.item_revision){
+        fprintf(stderr,"rx art: song %llu\n",(unsigned long long)next.item_revision); fflush(stderr);
+    }
+    g_receiver_meta=next;
+    if(artbind_item(&g_artbind,g_receiver_meta.item_revision)){
+        g_receiver_art=(receiver_art_key){g_receiver_meta.generation,g_receiver_meta.session_revision,
+            g_receiver_meta.item_revision,++g_receiver_art_revision,1};
+        fprintf(stderr,"rx art: held cover given to the first song\n"); fflush(stderr);
+    }
+    return 1;
 }
 
 /* Source-bearing a202: strictly parsed, with work_mode exactly "AIRPLAY" (an A2 string is source evidence only here). */
@@ -930,10 +942,13 @@ static void parse_frame(const char*buf,int n){
          * A late notice or failed conversion can show the previous cover for
          * the current item. The key only rejects jobs superseded after receipt. */
         pthread_mutex_lock(&g_recov_mu);
-        if(receiver_owned_locked())
+        int has=n==12 && !memcmp(buf,"aa05000C0001",12), owned=receiver_owned_locked();
+        if(owned)
             g_receiver_art=(receiver_art_key){g_receiver_meta.generation,g_receiver_meta.session_revision,
                 g_receiver_meta.item_revision,++g_receiver_art_revision,
-                g_receiver_meta.item_revision && n==12 && !memcmp(buf,"aa05000C0001",12)};
+                artbind_notice(&g_artbind,has,g_receiver_meta.item_revision)};
+        fprintf(stderr,"rx art: notice cover=%d song=%llu%s\n",has,(unsigned long long)g_receiver_meta.item_revision,
+                owned?"":" (ignored: not receiving yet)"); fflush(stderr);
         pthread_mutex_unlock(&g_recov_mu);
         return;
     }

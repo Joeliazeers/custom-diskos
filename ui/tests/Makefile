@@ -39,6 +39,15 @@ addedsort_test: ../addedsort.c addedsort_test.c ../addedsort.h
 plcover_test: ../plcover.c plcover_test.c ../plcover.h
 	$(CC) $(CFLAGS) -I.. ../plcover.c plcover_test.c -o $@
 
+netharden_test: ../netharden.c netharden_test.c ../netharden.h
+	$(CC) $(CFLAGS) -pthread -I.. ../netharden.c netharden_test.c -o $@
+
+addedload_test: ../addedload.c ../addedsort.c addedload_test.c ../addedload.h
+	$(CC) $(CFLAGS) -pthread -I.. ../addedload.c ../addedsort.c addedload_test.c -o $@
+
+artbind_test: ../artbind.c artbind_test.c ../artbind.h
+	$(CC) $(CFLAGS) -pthread -I.. ../artbind.c artbind_test.c -o $@
+
 cthumbcache_test: ../cthumbcache.c cthumbcache_test.c ../cthumbcache.h
 	$(CC) $(CFLAGS) -I.. ../cthumbcache.c cthumbcache_test.c -o $@
 
@@ -58,7 +67,7 @@ plmatch_test: ../plmatch.c plmatch_test.c ../plmatch.h
 	$(CC) $(CFLAGS) -I.. ../plmatch.c plmatch_test.c -o $@
 
 .PHONY: run clean
-run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test stocktile_test
+run: config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test stocktile_test netharden_test addedload_test artbind_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -84,6 +93,12 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test cove
 	./btmedia_test
 	@echo "--- addedsort ---"
 	./addedsort_test
+	@echo "--- netharden ---"
+	./netharden_test
+	@echo "--- addedload ---"
+	./addedload_test
+	@echo "--- artbind ---"
+	./artbind_test
 	@echo "--- plcover ---"
 	./plcover_test
 	@echo "--- cthumbcache ---"
@@ -92,4 +107,4 @@ run: config_test playstate_test argb_resample_test np_time_test volcap_test cove
 	./stocktile_test
 
 clean:
-	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test stocktile_test
+	rm -f config_test playstate_test argb_resample_test np_time_test volcap_test cover_backdrop_test lyrline_test genbox_test plmatch_test qspage_test dacinfo_test btmedia_test addedsort_test plcover_test cthumbcache_test stocktile_test netharden_test addedload_test artbind_test

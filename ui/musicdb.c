@@ -1884,40 +1884,50 @@ int mdb_mostplayed(mdb_song_t *out, int cap){ return mdb_stats_list(out, cap, 0)
 int mdb_recent(mdb_song_t *out, int cap){ return mdb_stats_list(out, cap, 1); }
 
 /* "Recently Added": the newest whole albums by the time their files were written to the card (the file's modification time, which
- * survives a rescan; SONG.ADD_TIME is the fallback for a file that cannot be stat'ed). Albums stay together, tracks in play order. */
-#include "addedsort.h"
-typedef struct { added_key_t k; int id; char album[MDB_STR]; } added_row_t;
+ * survives a rescan; SONG.ADD_TIME is the fallback for a file that cannot be stat'ed). Albums stay together, tracks in play order.
+ * The file times are read by addedload.c's worker: this returns MDB_ADDED_WAIT until that order is ready. */
+#include "addedload.h"
+#define ADDED_WHERE " FROM SONG WHERE lower(PATH) NOT LIKE '%.m4b'"
+static int added_rows_start(sqlite3 *d, int total, uint64_t key){
+    addedload_row_t *rows = calloc((size_t)total, sizeof *rows);
+    if(!rows) return 0;
+    sqlite3_stmt *st; int n = 0;
+    if(sqlite3_prepare_v2(d, "SELECT ID,PATH,IFNULL(ALBUM,''),IFNULL(DISC,0),IFNULL(TRACK,0),IFNULL(ADD_TIME,0)" ADDED_WHERE ";",
+                          -1, &st, NULL) == SQLITE_OK){
+        while(n < total && sqlite3_step(st) == SQLITE_ROW){
+            char album[MDB_STR]; snprintf(album, sizeof album, "%s", colt(st, 2)); trim(album);
+            rows[n] = (addedload_row_t){ strdup(colt(st, 1)), strdup(album), (long)sqlite3_column_int64(st, 5),
+                                         sqlite3_column_int(st, 3), sqlite3_column_int(st, 4), sqlite3_column_int(st, 0) };
+            n++;
+        }
+        sqlite3_finalize(st);
+    }
+    return addedload_start(rows, n, key);
+}
+int mdb_added_pending(void){ return addedload_busy(); }
 int mdb_added(mdb_song_t *out, int cap){
     if(cap > MDB_ADDED_MAX) cap = MDB_ADDED_MAX;
     sqlite3 *d = db(); if(!d || cap <= 0) return 0;
     sqlite3_stmt *st;
-    if(sqlite3_prepare_v2(d, "SELECT COUNT(*) FROM SONG WHERE lower(PATH) NOT LIKE '%.m4b';", -1, &st, NULL) != SQLITE_OK) return 0;
-    int total = sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int(st, 0) : 0;
+    if(sqlite3_prepare_v2(d, "SELECT COUNT(*),IFNULL(MAX(ID),0),CAST(TOTAL(ADD_TIME) AS INTEGER)" ADDED_WHERE ";", -1, &st, NULL) != SQLITE_OK) return 0;
+    int total = 0; uint64_t key = 0;                 /* the library's state: a rescan or a changed song count asks again */
+    if(sqlite3_step(st) == SQLITE_ROW){
+        total = sqlite3_column_int(st, 0);
+        for(int c = 0; c < 3; c++) key = key * UINT64_C(1099511628211) ^ (uint64_t)sqlite3_column_int64(st, c);
+    }
     sqlite3_finalize(st);
     if(total <= 0) return 0;
-    added_row_t *rows = calloc((size_t)total, sizeof *rows);
-    added_key_t *keys = calloc((size_t)total, sizeof *keys);
-    if(!rows || !keys){ free(rows); free(keys); return 0; }
-    int n = 0;
-    if(sqlite3_prepare_v2(d, "SELECT ID,PATH,IFNULL(ALBUM,''),IFNULL(DISC,0),IFNULL(TRACK,0),IFNULL(ADD_TIME,0) FROM SONG "
-                             "WHERE lower(PATH) NOT LIKE '%.m4b';", -1, &st, NULL) == SQLITE_OK){
-        while(n < total && sqlite3_step(st) == SQLITE_ROW){
-            added_row_t *r = &rows[n];
-            r->id = sqlite3_column_int(st, 0);
-            snprintf(r->album, MDB_STR, "%s", colt(st, 2)); trim(r->album);
-            struct stat sb; const char *path = colt(st, 1);
-            long mt = (path[0] && stat(path, &sb) == 0) ? (long)sb.st_mtime : (long)sqlite3_column_int64(st, 5);
-            r->k = (added_key_t){ r->album, mt, sqlite3_column_int(st, 3), sqlite3_column_int(st, 4), n, 0 };
-            keys[n] = r->k; n++;
-        }
-        sqlite3_finalize(st);
+    int ids[ADDEDLOAD_MAX];
+    int n = addedload_get(key, ids, cap);
+    if(n < 0){
+        if(addedload_busy()) return MDB_ADDED_WAIT;
+        return added_rows_start(d, total, key) ? MDB_ADDED_WAIT : 0;
     }
-    added_sort(keys, n);
     int got = 0;
     if(sqlite3_prepare_v2(d, "SELECT IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(ALBUM,''),IFNULL(DURATION,0) "
                              "FROM SONG WHERE ID=?1;", -1, &st, NULL) == SQLITE_OK){
         for(int i = 0; i < n && got < cap; i++){
-            sqlite3_reset(st); sqlite3_bind_int(st, 1, rows[keys[i].idx].id);
+            sqlite3_reset(st); sqlite3_bind_int(st, 1, ids[i]);
             if(sqlite3_step(st) != SQLITE_ROW) continue;
             mdb_song_t *s = &out[got++];
             snprintf(s->title,  MDB_STR, "%s", colt(st, 0));
@@ -1925,13 +1935,12 @@ int mdb_added(mdb_song_t *out, int cap){
             snprintf(s->album,  MDB_STR, "%s", colt(st, 2));
             s->album_h = album_hash(colt(st, 2));
             s->dur_ms = sqlite3_column_int(st, 3);
-            s->id     = rows[keys[i].idx].id;
+            s->id     = ids[i];
             s->genre[0] = 0;
             trim(s->title); trim(s->artist); trim(s->album);
         }
         sqlite3_finalize(st);
     }
-    free(rows); free(keys);
     return got;
 }
 

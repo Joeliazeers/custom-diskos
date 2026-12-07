@@ -40,5 +40,8 @@ tests/dacinfo_test
 tests/btmedia_test
 tests/addedsort_test
 tests/plcover_test
+tests/artbind_test
+tests/addedload_test
+tests/netharden_test
 tests/cthumbcache_test
 tests/stocktile_test

@@ -50,6 +50,7 @@
 #include "prof.h"
 #include "lvgl/src/drivers/evdev/lv_evdev.h"
 #include "config.h"
+#include "netharden.h"
 #include "volcap.h"
 #include "lastfm.h"
 #include "scanner.h"
@@ -4727,6 +4728,20 @@ void ui_power_beams_end(void){
     ui_cast_end_request();
     if(aps_sender_active(&g_sender)) aps_sender_cancel_reason(&g_sender, lv_tick_get(), "player power-off");
 }
+/* The stock system leaves two unused services listening on Wi-Fi and the Wi-Fi password files readable by every account.
+ * Closed at start and again once a minute (stopping the hotspot restarts dnsmasq; saving a network rewrites its file).
+ * net_harden=0 in diskos.conf turns this off. */
+#ifndef DISKOS_HOST
+static int netharden_term(int pid){ return kill(pid, SIGTERM); }
+static void netharden_apply(void){
+    if(!cfg_get_int("net_harden", 1)) return;
+    static const char *const secrets[] = { "/usr/data/wpa_supplicant.conf", "/usr/data/hostapd.conf" };
+    int stopped = netharden_services("/proc", "/etc/exports", netharden_term), closed = netharden_files(secrets, 2);
+    if(stopped || closed){ fprintf(stderr, "netharden: stopped %d service(s), closed %d file(s)\n", stopped, closed); fflush(stderr); }
+}
+static void netharden_tick(lv_timer_t *t){ (void)t; netharden_apply(); }
+#endif
+
 int main(int argc, char **argv){
     int worker_status;
     if(aps_worker_dispatch(argc, argv, &worker_status)) return worker_status;
@@ -4872,6 +4887,9 @@ int main(int argc, char **argv){
         (void)ui_backlight_take_foreign(NULL, NULL);   /* discard only the zero our boot restore overwrote */
     wifi_init_intent();         /* seed wifi_on intent from stock WIFI_STATUS (first run only) */
     fprintf(stderr,"step:screens_init\n");fflush(stderr); screens_init();
+#ifndef DISKOS_HOST
+    netharden_apply(); lv_timer_create(netharden_tick, 60000, NULL);
+#endif
 #ifdef DISKOS_AIRPLAY_PROOF
     ap_proof_init();
 #endif
