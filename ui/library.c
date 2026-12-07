@@ -18,7 +18,7 @@
 #include "config.h"
 #include "i18n.h"
 
-enum { VIEW_MENU, VIEW_SONGS, VIEW_ALBUMS, VIEW_ARTISTS, VIEW_PLAYLISTS, VIEW_FAVS, VIEW_GENRES, VIEW_GROUP, VIEW_MOSTPLAYED, VIEW_RECENT, VIEW_HISTORY, VIEW_COUNT };
+enum { VIEW_MENU, VIEW_SONGS, VIEW_ALBUMS, VIEW_ARTISTS, VIEW_PLAYLISTS, VIEW_FAVS, VIEW_GENRES, VIEW_GROUP, VIEW_MOSTPLAYED, VIEW_RECENT, VIEW_HISTORY, VIEW_ADDED, VIEW_COUNT };
 #define CAT_FOLDERS 1000   /* menu sentinel: opens the folder browser (a screen, not a library view) */
 #define CAT_BOOKS   1001   /* menu sentinel: opens the Books (audiobook) screen */
 
@@ -143,7 +143,7 @@ static void song_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     int i = row_slot_index(lv_event_get_user_data(e));
     if(i < 0) return;
-    int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT) ? g_favs[i].id : g_buf[i]->id;
+    int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT || g_view==VIEW_ADDED) ? g_favs[i].id : g_buf[i]->id;
     if(g_view==VIEW_GROUP && g_drill_kind==2 && !g_drill[0]){
         if(!missing_artist_play(id)) return;
     } else if(!g_song_cb || !g_song_cb(id)) return;   /* refused / not sent: already toasted, stay on the list */
@@ -359,7 +359,7 @@ static void scope_song_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     int i = row_slot_index(lv_event_get_user_data(e));
     if(i < 0) return;
-    int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT) ? g_favs[i].id : g_buf[i]->id;
+    int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT || g_view==VIEW_ADDED) ? g_favs[i].id : g_buf[i]->id;
     if(!scope_play_album(g_scope_album, id)) return;   /* refused / not sent: already toasted, stay on the list */
     screen_show(SCR_NOWPLAYING);
 }
@@ -394,7 +394,7 @@ static void row_text(int i, const char **top, const char **sub, char *right, siz
         if(g_view!=VIEW_ARTISTS) snprintf(right, cap, "%d", g_gcounts[i]);
         return;
     }
-    const mdb_song_t *song = g_view==VIEW_FAVS || g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT ? &g_favs[i] : g_buf[i];
+    const mdb_song_t *song = g_view==VIEW_FAVS || g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT || g_view==VIEW_ADDED ? &g_favs[i] : g_buf[i];
     *top = song->title[0] || g_view==VIEW_FAVS ? song->title : "Untitled";
     *sub = song->artist; *kind = KIT_VALUE_DURATION;
     fmt_dur(right, cap, song->dur_ms);
@@ -738,7 +738,7 @@ static void add_plist_row(int centered){
     g_has_header = 2;                            /* Play All / Shuffle + this row */
 }
 
-static const char *VIEW_TITLE[] = { "Library","Songs","Albums","Artists","Playlists","Favourites","Genres","","Most Played","Recently Played","History" };
+static const char *VIEW_TITLE[] = { "Library","Songs","Albums","Artists","Playlists","Favourites","Genres","","Most Played","Recently Played","History","Recently Added" };
 /* keep VIEW_TITLE[] in lockstep with the view enum so VIEW_TITLE[g_view] can't read out of bounds */
 _Static_assert(sizeof(VIEW_TITLE)/sizeof(VIEW_TITLE[0]) == VIEW_COUNT, "VIEW_TITLE must have one entry per view");
 
@@ -770,8 +770,8 @@ static void library_reload_read(void){
 
     if(g_view==VIEW_MENU){
         /* "Most Played" + "Recently Played" are play STATS, not catalog axes -> grouped under History */
-        static const char *CATS[] = { "Songs","Albums","Artists","Genres","Playlists","Favourites","Folders","Books","History" };
-        static const int   CATV[] = { VIEW_SONGS,VIEW_ALBUMS,VIEW_ARTISTS,VIEW_GENRES,VIEW_PLAYLISTS,VIEW_FAVS,CAT_FOLDERS,CAT_BOOKS,VIEW_HISTORY };
+        static const char *CATS[] = { "Recently Added","Songs","Albums","Artists","Genres","Playlists","Favourites","Folders","Books","History" };
+        static const int   CATV[] = { VIEW_ADDED,VIEW_SONGS,VIEW_ALBUMS,VIEW_ARTISTS,VIEW_GENRES,VIEW_PLAYLISTS,VIEW_FAVS,CAT_FOLDERS,CAT_BOOKS,VIEW_HISTORY };
         for(int i=0;i<(int)(sizeof CATS/sizeof CATS[0]);i++){
             if(!DISKOS_AUDIOBOOKS && CATV[i]==CAT_BOOKS) continue;   /* compile-time gate (DISKOS_AUDIOBOOKS, currently 1): hides the Books row when the audiobook feature is built out */
             lv_obj_t *r = base_row();
@@ -877,6 +877,13 @@ static void library_reload_read(void){
         int n = (g_view==VIEW_MOSTPLAYED) ? mdb_mostplayed(g_favs, g_fav_cap) : mdb_recent(g_favs, g_fav_cap);
         if(n<=0){ empty_label(tr("Nothing played yet")); return; }
         g_count=n; fill_start(n);   /* ordered by plays / recency -> no Play-All header, no A-Z */
+    } else if(g_view==VIEW_ADDED){
+        int need = mdb_total_song_count();
+        if(need < 0 || need > MDB_ADDED_MAX) need = MDB_ADDED_MAX;
+        lib_ensure_fav_cap(need);
+        int n = mdb_added(g_favs, g_fav_cap);
+        if(n<=0){ empty_label(tr("Nothing added yet")); return; }
+        g_count=n; fill_start(n);   /* newest albums first, tracks in order -> no Play-All header, no A-Z */
     } else { /* VIEW_PLAYLISTS */
         /* grow the buffers to the real playlist count (kept file-scope: playlist_cb reads
          * g_plids[i]/g_plnames[i] after this returns). A partial realloc keeps the old cap. */
@@ -1033,7 +1040,7 @@ static void library_reload(void){
     static int view=VIEW_MENU, kind, level, from, deep;
     static char drill[MDB_STR], album[MDB_STR];
     int needs_db=g_view==VIEW_GROUP || g_view==VIEW_FAVS || g_view==VIEW_PLAYLISTS ||
-                 g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT;
+                 g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT || g_view==VIEW_ADDED;
     if(needs_db && !mdb_ui_read_begin()){
         /* Old row callbacks must keep the context of the rows still on screen. */
         g_view=view; g_drill_kind=kind; g_scope_lvl=level; g_scope_from_albums=from; g_deeplink=deep;
@@ -1081,7 +1088,7 @@ void library_enter(void){
         return;
     }
     if(g_view == VIEW_GROUP || g_view == VIEW_PLAYLISTS || g_view == VIEW_FAVS ||
-       g_view == VIEW_MOSTPLAYED || g_view == VIEW_RECENT) library_refresh();
+       g_view == VIEW_MOSTPLAYED || g_view == VIEW_RECENT || g_view == VIEW_ADDED) library_refresh();
     else {
         /* The rows are kept, so the list stays where it was left (Songs -> Now Playing -> Back); a fresh start from Home
          * took the reset_top branch above. Keep the dismissal of the rim-scroll hint. */
