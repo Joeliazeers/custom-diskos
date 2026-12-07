@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 diskOS contributors */
+#include "theme_kit.h"
 #include "anim.h"
 #include "theme.h"
 
@@ -70,6 +71,9 @@ void anim_press(lv_obj_t *o){
  * put a crisp 1px hairline (white @ ~10%) on the panel's LEFT edge: it's the card's leading edge as
  * it slides in, and at rest (x=0) it sits on the round bezel's extreme-left column (masked). */
 void anim_panel_shadow(lv_obj_t *root){
+    /* A theme with plain slides draws no card edge: the hairline stays on the resting screen too, and on the round panel it
+     * reads as a stray grey column down the left rim (and the 1 px indent it would need is not wanted either). */
+    if(theme_kit()->plain_slides) return;
     lv_obj_set_style_border_side(root, LV_BORDER_SIDE_LEFT, 0);
     lv_obj_set_style_border_width(root, 1, 0);
     lv_obj_set_style_border_color(root, TC(OUTLINE_BRIGHT), 0);
