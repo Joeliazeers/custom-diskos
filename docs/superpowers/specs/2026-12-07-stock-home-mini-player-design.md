@@ -84,3 +84,8 @@ top of Home, and wants the tile icons and page dots a little smaller to make roo
   returning to Home; Quick Settings opens over Home; the default theme's Home is unchanged.
 - **NOT verified (only the DISC can show):** how the pill sits against the real bezel and how legible 14 px is there, a Japanese
   title and artist inside the pill, the dimmed cover over a real cover, the purple tile on the real panel.
+
+- **Swapped on the owner's suggestion (after the first run on the Disc):** the page dots now sit under the battery (y 52) and
+  the mini player at the bottom (y 266, below the caption), the carousel moved up from y 85 to y 66, and the pill is raised to the
+  front so the carousel's box does not cover it. This gives the carousel the room the pill took at the top. At y 266 to 306
+  the bezel still leaves 264 px at the pill's lower edge (pill 224 px); not yet seen on the real panel.

@@ -246,11 +246,11 @@ static lv_obj_t *car_new(lv_event_cb_t cb, void *ud, const char *action){
     ui_on(b, cb, LV_EVENT_CLICKED, ud, action, UI_REACHABLE);
     return b;
 }
-/* Home's Now Playing capsule, restyled as the mini player under the battery: a round cover, the title over the artist and
+/* Home's Now Playing capsule, restyled as the mini player at the bottom (the page dots are under the battery): a round cover, the title over the artist and
  * one white round play/pause key; the whole pill opens Now Playing, the key plays or pauses (home.c wires both). It is
  * hidden until a track is loaded (stock_home_progress). */
 #define MINI_X 68
-#define MINI_Y 44
+#define MINI_Y 266
 #define MINI_W 224
 #define MINI_H 40
 #define MINI_COVER 28
@@ -313,7 +313,7 @@ static void stock_home(const home_parts_t *p){
     g_car = lv_obj_create(p->root);
     lv_obj_remove_style_all(g_car);
     lv_obj_set_size(g_car, 360, CAR_ITEM_H + 60);
-    lv_obj_set_pos(g_car, 0, 85);                      /* below the mini player */
+    lv_obj_set_pos(g_car, 0, 66);                      /* below the page dots */
     lv_obj_set_flex_flow(g_car, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_left(g_car, (360 - CAR_ITEM_W) / 2, 0);
     lv_obj_set_style_pad_right(g_car, (360 - CAR_ITEM_W) / 2, 0);
@@ -348,7 +348,7 @@ static void stock_home(const home_parts_t *p){
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(dot, TC(PAGE_DOT_INACTIVE), 0);
         lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_pos(dot, 180 - 2 + (k * 2 - (g_car_n - 1)) * 7, 301 - 2);   /* 14 px between centres */
+        lv_obj_set_pos(dot, 180 - 2 + (k * 2 - (g_car_n - 1)) * 7, 52 - 2);    /* 14 px between centres, under the battery */
         kit_keep(dot);
     }
 
@@ -357,6 +357,7 @@ static void stock_home(const home_parts_t *p){
     lv_obj_update_layout(g_car);
     lv_obj_scroll_to_view(pl_btn, LV_ANIM_OFF);
     car_shape(g_car);
+    if(p->np) lv_obj_move_foreground(p->np);           /* the carousel's box reaches down to it: the pill must stay tappable */
     dacscreen_create(p->root);                         /* last child: the USB DAC panel covers Home while the Disc is a sound card */
 }
 static void stock_home_clock(const char *time){ dacscreen_set_clock(time); }
