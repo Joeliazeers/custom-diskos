@@ -187,6 +187,8 @@ typedef struct theme_kit {
     int fav_is_addpl;                         /* 1 = the heart key is "Add to Playlist" (favourites stay in Options) */
     int hub_lean;                             /* 1 = Options drops Up Next, Full-screen Art, Equalizer and Lyrics (stock: the
                                                * queue key, the lyric pill, Settings and Quick Settings reach them) */
+    int playlist_cards;                       /* 1 = Library > Playlists is a cover grid and the playlist page has round keys
+                                               * and cover rows (stock) */
     int qs_pages;                             /* 1 = Quick Settings holds up to two pages of tiles (stock) */
     int mode_quiet;                           /* 1 = changing the play order shows no toast (the key's icon tells it) */
     void (*volume)(const vol_parts_t *p);     /* the volume dial's layout, once after ui.c builds it */

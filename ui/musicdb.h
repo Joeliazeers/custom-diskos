@@ -3,6 +3,7 @@
 #ifndef MUSICDB_H
 #define MUSICDB_H
 #include "track_path.h"
+#include "plcover.h"
 
 #define MDB_MAX_SONGS   1500
 #define MDB_MAX_GROUPS  600
@@ -251,6 +252,11 @@ typedef struct {
 } mdb_playlist_display_t;
 /* Owned compact display snapshot. -1 keeps the old view on read/allocation failure. */
 int mdb_playlist_display(long pid, mdb_playlist_display_t **out);
+/* Up to PLCOVER_MAX tracks of pid, one per distinct album, in play order (the first 64 rows are looked at): their paths, for a
+ * playlist card's collage. Returns how many (0 for an empty or unreadable playlist). */
+int mdb_playlist_cover_paths(long pid, char out[PLCOVER_MAX][TRACK_PATH_MAX]);
+/* The PATH of one playlist row (pid, occurrence = the row id from mdb_playlist_display). 1 found, 0 absent or unreadable. */
+int mdb_playlist_path(long pid, long long occurrence, char *out, int cap);
 int mdb_playlist_occurrence_pos(long pid, long long occurrence);
 int mdb_playlist_remove_occurrence(long pid, long long occurrence);
 int  mdb_playlist_songs(long pid, mdb_song_t *out, int cap);

@@ -3302,6 +3302,42 @@ int mdb_playlist_display(long pid, mdb_playlist_display_t **out){
     if(rc!=SQLITE_DONE && n<cap){ free(rows); return -1; }
     *out=rows; return n;
 }
+int mdb_playlist_cover_paths(long pid, char out[PLCOVER_MAX][TRACK_PATH_MAX]){
+    if(pid<=0) return 0;
+    sqlite3 *d=db(); if(!d) return 0;
+    enum { LOOK=64 };
+    typedef struct { char album[MDB_STR]; char path[TRACK_PATH_MAX]; } row_t;
+    row_t *rows=calloc(LOOK,sizeof *rows); plcover_song_t *songs=calloc(LOOK,sizeof *songs);
+    if(!rows || !songs){ free(rows); free(songs); return 0; }
+    sqlite3_stmt *st=NULL; int n=0;
+    if(sqlite3_prepare_v2(d,"SELECT IFNULL(PATH,''),IFNULL(ALBUM,'') FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=? ORDER BY ID LIMIT 64;",
+                          -1,&st,NULL)==SQLITE_OK){
+        sqlite3_bind_int64(st,1,pid);
+        while(n<LOOK && sqlite3_step(st)==SQLITE_ROW){
+            snprintf(rows[n].path,sizeof rows[n].path,"%s",colt(st,0));
+            snprintf(rows[n].album,sizeof rows[n].album,"%s",colt(st,1)); trim(rows[n].album);
+            songs[n].path=rows[n].path; songs[n].album=rows[n].album; n++;
+        }
+        sqlite3_finalize(st);
+    }
+    int pick[PLCOVER_MAX], k=plcover_pick(songs,n,pick);
+    int m=0;
+    for(int i=0;i<k;i++) if(rows[pick[i]].path[0]) snprintf(out[m++],TRACK_PATH_MAX,"%s",rows[pick[i]].path);
+    free(rows); free(songs);
+    return m;
+}
+int mdb_playlist_path(long pid, long long occurrence, char *out, int cap){
+    if(!out || cap<=0) return 0;
+    out[0]=0;
+    sqlite3 *d=db(); if(!d || pid<=0) return 0;
+    sqlite3_stmt *st;
+    if(sqlite3_prepare_v2(d,"SELECT IFNULL(PATH,'') FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=? AND ID=?;",-1,&st,NULL)!=SQLITE_OK) return 0;
+    sqlite3_bind_int64(st,1,pid); sqlite3_bind_int64(st,2,occurrence);
+    int ok=sqlite3_step(st)==SQLITE_ROW;
+    if(ok) snprintf(out,(size_t)cap,"%s",colt(st,0));
+    sqlite3_finalize(st);
+    return ok && out[0];
+}
 int mdb_playlist_occurrence_pos(long pid, long long occurrence){
     sqlite3 *d=db(); if(!d) return 0;
     sqlite3_stmt *st;

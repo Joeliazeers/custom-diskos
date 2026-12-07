@@ -1052,7 +1052,7 @@ static void stock_receiver(const rx_parts_t *p, rx_state_t *s){
 
 const theme_kit_t theme_kit_stock = {
     .id = "stock",
-    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1, .hub_lean = 1, .qs_pages = 1, .vol_full = 1, .lyrics_bare = 1,
+    .plain_slides = 1, .np_keys_white = 1, .beam_is_queue = 1, .fav_is_addpl = 1, .mode_quiet = 1, .hub_lean = 1, .qs_pages = 1, .vol_full = 1, .lyrics_bare = 1, .playlist_cards = 1,
     .lyrics = stock_lyrics,
     .lyrics_line = stock_lyrics_line,
     .lyrics_tick = stock_lyrics_tick,
