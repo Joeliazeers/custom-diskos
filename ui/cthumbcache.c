@@ -51,6 +51,21 @@ int ctc_abort(ctc_t *c, int slot, uint64_t key){
     memset(e, 0, sizeof *e);
     return 1;
 }
+int ctc_victim(const ctc_t *c){
+    int best = -1;
+    for(int i = 0; i < c->n; i++){
+        if(c->e[i].st != CTC_READY || c->e[i].used_frame == c->frame) continue;
+        if(best < 0 || c->e[i].seq < c->e[best].seq) best = i;
+    }
+    return best;
+}
+int ctc_release(ctc_t *c, int slot){
+    if(slot < 0 || slot >= c->n) return 0;
+    ctc_entry_t *e = &c->e[slot];
+    if(e->st != CTC_READY || e->used_frame == c->frame) return 0;
+    memset(e, 0, sizeof *e);
+    return 1;
+}
 int ctc_next_pending(ctc_t *c){
     int best = -1;
     for(int i = 0; i < c->n; i++)

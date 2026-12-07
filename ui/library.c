@@ -10,6 +10,8 @@
 #include "musicdb.h"
 #include "fwcaps.h"
 #include "artcache.h"
+#include "plcover.h"
+#include "playlistgrid.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -257,6 +259,12 @@ static void pl_new_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     kbinput_open_validated("Playlist name", "", pl_new_done, pl_new_save);   /* create an empty playlist */
 }
+/* Stock's cover grid for Playlists (theme_kit()->playlist_cards): the same two actions as the text rows above. */
+static int g_grid_built;     /* the rows now in g_list are the grid's */
+static void grid_open_cb(long pid, const char *name){ plview_open(pid, name); }
+static void grid_new_cb(void){ kbinput_open_validated("Playlist name", "", pl_new_done, pl_new_save); }
+static const plgrid_actions_t g_grid_actions = { grid_open_cb, grid_new_cb };
+static int grid_on(void){ return g_view==VIEW_PLAYLISTS && theme_kit()->playlist_cards; }
 static void group_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_SHORT_CLICKED) return;
     int gi = row_slot_index(lv_event_get_user_data(e));
@@ -747,6 +755,11 @@ _Static_assert(sizeof(VIEW_TITLE)/sizeof(VIEW_TITLE[0]) == VIEW_COUNT, "VIEW_TIT
 
 static void library_reload_read(void){
     if(!g_list) return;
+    int keep_y = 0;                /* the grid keeps its own place across a rebuild (return from a playlist) */
+    if(g_grid_built){
+        if(grid_on()) keep_y = lv_obj_get_scroll_y(g_list);
+        plgrid_detach(); g_grid_built = 0;   /* before the rows are cleaned: their pictures are cleared first */
+    }
     if(g_lhint){ lv_obj_add_flag(g_lhint, LV_OBJ_FLAG_HIDDEN); g_lhint_ch = 0; if(g_lhint_timer) lv_timer_pause(g_lhint_timer); }  /* don't leave a stale A-Z hint across views */
     fill_stop();              /* cancel any in-flight stream before wiping rows */
     lv_obj_clean(g_list);
@@ -904,7 +917,15 @@ static void library_reload_read(void){
         }
         int n = (g_plcap > 0 && g_plnames && g_plids && g_plcounts) ? mdb_playlists_counted(g_plnames, g_plids, g_plcounts, g_plcap) : 0;
         g_count = n + 1;
-        fill_start(g_count);
+        if(theme_kit()->playlist_cards){
+            plgrid_set(g_plids, (const char (*)[MDB_STR])g_plnames, n, &g_grid_actions);
+            if(!row_pool_start(&g_rows, g_list, plcover_grid_rows(n), PLGRID_ROW_H, PLGRID_GAP, 0, 0, 0, 0, 0, plgrid_bind)) ui_toast("Out of memory");
+            else {
+                g_grid_built = 1;
+                plgrid_attach(&g_rows, g_list);
+                if(keep_y > 0) lv_obj_scroll_by_bounded(g_list, 0, -keep_y, LV_ANIM_OFF);
+            }
+        } else fill_start(g_count);
 
     }
 }
@@ -1054,6 +1075,7 @@ static void library_reload(void){
     ctx_make(&was, view, kind, level, from, drill, album);
     ctx_make(&now, g_view, g_drill_kind, g_scope_lvl, g_scope_from_albums, g_drill, g_scope_album);
     int restore = g_list ? place_plan(&was, &now, &rest) : 0;   /* before the rows are rebuilt */
+    if(restore && grid_on() && now.view == VIEW_PLAYLISTS) restore = 0;   /* the grid's rows are pairs of cards: it keeps its own place */
     library_reload_read();
     view=g_view; kind=g_drill_kind; level=g_scope_lvl; from=g_scope_from_albums; deep=g_deeplink;
     snprintf(drill,sizeof drill,"%s",g_drill); snprintf(album,sizeof album,"%s",g_scope_album);

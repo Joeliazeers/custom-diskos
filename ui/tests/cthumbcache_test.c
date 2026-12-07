@@ -100,11 +100,24 @@ static void test_abort_frees_a_pending_entry_for_a_later_retry(void){
     ctc_finish(&c, sb, B, 1);
     CHECK(ctc_abort(&c, sb, B) == 0 && ctc_lookup(&c, B, &s) == sb && s == CTC_READY, "a ready cover is never aborted");
 }
+static void test_victim_is_the_oldest_ready_cover_not_on_screen(void){
+    ctc_entry_t st[4]; ctc_t c; ctc_init(&c, st, 4);
+    uint64_t A = ctc_key("/A", 42), B = ctc_key("/B", 42), C = ctc_key("/C", 42), D = ctc_key("/D", 42); ctc_state_t s;
+    int sa = ctc_reserve(&c, A, NULL), sb = ctc_reserve(&c, B, NULL), sc = ctc_reserve(&c, C, NULL), sd = ctc_reserve(&c, D, NULL);
+    ctc_finish(&c, sa, A, 1); ctc_finish(&c, sb, B, 1); ctc_finish(&c, sc, C, 0);   /* D stays pending */
+    CHECK(ctc_victim(&c) == -1, "everything was touched this frame: nothing may be freed");
+    ctc_new_frame(&c); ctc_lookup(&c, B, &s);
+    CHECK(ctc_victim(&c) == sa, "A: the oldest ready cover not asked for this frame (C has no pixels, D is pending)");
+    CHECK(ctc_release(&c, sb) == 0, "B is on screen this frame: refused");
+    CHECK(ctc_release(&c, sc) == 0 && ctc_release(&c, sd) == 0, "a failed or pending entry holds no pixels: not released here");
+    CHECK(ctc_release(&c, sa) == 1 && ctc_lookup(&c, A, &s) == -1, "A is released and gone");
+    CHECK(ctc_victim(&c) == -1, "B is the only ready one left and it is on screen");
+}
 int main(void){
     test_key_depends_on_path_and_size(); test_reserve_is_pending_and_never_duplicated(); test_failed_is_remembered();
     test_ready(); test_evicts_least_recent_not_used_this_frame(); test_everything_in_use_this_frame_refuses();
     test_next_pending_is_the_most_recently_touched(); test_stale_pending_is_dropped();
-    test_late_result_for_a_reassigned_slot_is_refused(); test_free_slot_is_used_before_evicting(); test_abort_frees_a_pending_entry_for_a_later_retry();
+    test_late_result_for_a_reassigned_slot_is_refused(); test_free_slot_is_used_before_evicting(); test_abort_frees_a_pending_entry_for_a_later_retry(); test_victim_is_the_oldest_ready_cover_not_on_screen();
     if(g_fail){ fprintf(stderr, "cthumbcache_test: FAILED\n"); return 1; }
     printf("cthumbcache_test: all passed\n"); return 0;
 }

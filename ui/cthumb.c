@@ -20,6 +20,7 @@
 
 #define CT_SLOTS 36      /* up to ~30 visible covers (grid quadrants) plus the neighbours; ARGB8888 so at most ~360 KB */
 #define CT_SRC   148     /* the cover derivative's native size (artcache's c.bmp) */
+#define CT_BYTES_MAX (480 * 1024)   /* pixels kept: a 100 px cover is 40 KB, so the slot count alone would allow ~1.4 MB */
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
@@ -27,6 +28,7 @@ static ctc_entry_t g_ent[CT_SLOTS];
 static ctc_t g_c;
 static int g_inited, g_started, g_busy, g_arrived;
 static unsigned g_cancel_gen;
+static size_t g_bytes;           /* pixels held by READY entries (g_mu) */
 static char *g_path[CT_SLOTS];
 static int g_px[CT_SLOTS];
 static uint8_t *g_buf[CT_SLOTS];
@@ -37,6 +39,7 @@ static void (*g_ready_cb)(void);
 /* ---- slots (UI thread, g_mu held) ---------------------------------------------------------------------------------- */
 static void slot_free(int s){
     lv_image_cache_drop(&g_dsc[s]);
+    if(g_buf[s]) g_bytes -= (size_t)g_px[s] * g_px[s] * 4;
     free(g_buf[s]); g_buf[s] = NULL;
     free(g_path[s]); g_path[s] = NULL;
     memset(&g_dsc[s], 0, sizeof g_dsc[s]);
@@ -140,7 +143,7 @@ static void *ct_worker(void *arg){
             continue;
         }
         if(ctc_finish(&g_c, slot, key, rc == 1 && buf)){
-            if(rc == 1 && buf){ g_buf[slot] = buf; buf = NULL; set_dsc(slot); g_arrived = 1; }
+            if(rc == 1 && buf){ g_buf[slot] = buf; buf = NULL; set_dsc(slot); g_bytes += (size_t)px * px * 4; g_arrived = 1; }
         }
         free(buf);   /* the slot was reassigned meanwhile, or no cover: nothing to keep */
         pthread_mutex_unlock(&g_mu);
@@ -175,6 +178,12 @@ const lv_image_dsc_t *cthumb_get(const char *path, int px){
         if(st == CTC_READY && g_buf[slot]) ret = &g_dsc[slot];
     } else {
         sweep_free();
+        size_t need = (size_t)px * px * 4;
+        while(g_bytes + need > CT_BYTES_MAX){   /* over budget: let go of the oldest cover that is not on screen */
+            int v = ctc_victim(&g_c);
+            if(v < 0 || !ctc_release(&g_c, v)) break;
+            slot_free(v);
+        }
         int ev; slot = ctc_reserve(&g_c, key, &ev);
         if(slot >= 0){
             if(ev >= 0) slot_free(slot);

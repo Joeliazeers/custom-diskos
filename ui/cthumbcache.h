@@ -28,6 +28,10 @@ int ctc_finish(ctc_t *c, int slot, uint64_t key, int ok);
 /* A temporary refusal (card busy, decoder busy): releases a PENDING entry still holding key so a later get asks again.
  * 1 released; 0 when the slot is not pending or holds another key. */
 int ctc_abort(ctc_t *c, int slot, uint64_t key);
+/* Memory pressure: the READY entry touched longest ago that was not used this frame, or -1. Only READY entries hold pixels. */
+int ctc_victim(const ctc_t *c);
+/* Frees a READY entry not used this frame (the caller frees its pixels); 1 released, 0 refused. */
+int ctc_release(ctc_t *c, int slot);
 /* The PENDING slot touched most recently, or -1. */
 int ctc_next_pending(ctc_t *c);
 /* Frees PENDING entries not touched this frame; returns how many. */

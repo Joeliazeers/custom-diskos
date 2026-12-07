@@ -60,10 +60,29 @@ static void test_dur_text(void){
     char s[3]; plcover_dur_text(204471, s, sizeof s);
     CHECK(strlen(s) < sizeof s, "a 3-byte buffer is cut and stays NUL-terminated");
 }
+static void test_grid_rows(void){
+    CHECK(plcover_grid_rows(0) == 1, "no playlists: one row holding only the New card");
+    CHECK(plcover_grid_rows(1) == 1, "one playlist and New fit one row");
+    CHECK(plcover_grid_rows(2) == 2, "two playlists and New need two rows");
+    CHECK(plcover_grid_rows(3) == 2, "three playlists and New fill two rows");
+    CHECK(plcover_grid_rows(4) == 3, "four playlists and New need three rows");
+}
+static void test_grid_cards(void){
+    int pi = -9;
+    CHECK(plcover_grid_card(0, 0, 0, &pi) == PLCARD_NEW && pi == -1, "no playlists: the first card is New");
+    CHECK(plcover_grid_card(0, 1, 0, &pi) == PLCARD_NONE, "and the second is empty");
+    CHECK(plcover_grid_card(0, 0, 2, &pi) == PLCARD_PLAYLIST && pi == 0, "row 0 col 0 is playlist 0");
+    CHECK(plcover_grid_card(0, 1, 2, &pi) == PLCARD_PLAYLIST && pi == 1, "row 0 col 1 is playlist 1");
+    CHECK(plcover_grid_card(1, 0, 2, &pi) == PLCARD_NEW, "the New card comes right after the last playlist");
+    CHECK(plcover_grid_card(1, 1, 2, &pi) == PLCARD_NONE, "then nothing");
+    CHECK(plcover_grid_card(1, 1, 3, &pi) == PLCARD_NEW, "three playlists: New is the last card of row 1");
+    CHECK(plcover_grid_card(5, 0, 3, &pi) == PLCARD_NONE && plcover_grid_card(-1, 0, 3, &pi) == PLCARD_NONE, "out of range is empty");
+    CHECK(plcover_grid_card(0, 0, 2, NULL) == PLCARD_PLAYLIST, "the index out-parameter is optional");
+}
 int main(void){
     test_pick_first_song_of_each_distinct_album(); test_pick_one_album_gives_one();
     test_pick_untagged_songs_are_their_own_albums(); test_pick_skips_a_repeated_path(); test_pick_empty();
-    test_layout(); test_window(); test_dur_text();
+    test_layout(); test_window(); test_dur_text(); test_grid_rows(); test_grid_cards();
     if(g_fail){ fprintf(stderr, "plcover_test: FAILED\n"); return 1; }
     printf("plcover_test: all passed\n"); return 0;
 }

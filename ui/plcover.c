@@ -45,3 +45,15 @@ void plcover_dur_text(int dur_ms, char *out, int cap){
     long long sec = ((long long)dur_ms + 500) / 1000;
     snprintf(out, (size_t)cap, "%lld:%02lld", sec / 60, sec % 60);
 }
+
+int plcover_grid_rows(int playlists){
+    if(playlists < 0) playlists = 0;
+    return (playlists + 1 + 1) / 2;
+}
+plcard_kind_t plcover_grid_card(int row, int col, int playlists, int *playlist_index){
+    if(playlist_index) *playlist_index = -1;
+    if(row < 0 || col < 0 || col > 1 || playlists < 0) return PLCARD_NONE;
+    long c = (long)row * 2 + col;
+    if(c < playlists){ if(playlist_index) *playlist_index = (int)c; return PLCARD_PLAYLIST; }
+    return c == playlists ? PLCARD_NEW : PLCARD_NONE;
+}

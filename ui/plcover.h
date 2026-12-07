@@ -27,4 +27,11 @@ int plcover_window(int first, int last, int total, int slack, int *lo, int *hi);
 /* A row's duration as m:ss (nearest second, minutes not capped); an empty string when dur_ms <= 0. Always terminated. */
 void plcover_dur_text(int dur_ms, char *out, int cap);
 
+typedef enum { PLCARD_NONE = 0, PLCARD_PLAYLIST, PLCARD_NEW } plcard_kind_t;
+
+/* The Playlists grid holds two cards a row: every playlist in order, then one "New playlist" card. Rows for `playlists` playlists. */
+int plcover_grid_rows(int playlists);
+/* What sits at (row, col 0..1): a playlist (*playlist_index set, else -1), the New card, or nothing. */
+plcard_kind_t plcover_grid_card(int row, int col, int playlists, int *playlist_index);
+
 #endif
