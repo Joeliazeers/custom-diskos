@@ -66,3 +66,20 @@ top of Home, and wants the tile icons and page dots a little smaller to make roo
 - Exact pixel positions (start from the mockup: pill x 68, y 44, 224 x 36; cover 26 px at x 5; key 26 px).
 - How the recoloured tile picture is produced (a script in `tools/` from `playlist_p.png`, or the saved
   `playlist_purple_p.png`) and embedded.
+
+## As built (2026-12-07)
+
+- **Carousel:** Files, Playlists, Streaming, Category, Settings; five dots; it opens on Playlists. The Playlists picture is the
+  stock Now Playing tile recoloured (`playlist_purple_p.png`, embedded as `stock_tile_playlist.c`). The centre icon is about 13 %
+  smaller (scale 294 to 255), the side icons 136 to 118, the dots 5 px, and the carousel sits 9 px lower.
+- **Mini player:** the Home Now Playing capsule restyled by `mini_dress` (theme_kit_stock.c): a 224 x 40 pill at (68, 44), a
+  28 px round cover, title and artist in the 14 px user face, and a 28 px white key. It is shown only while Home's progress hook
+  reports a track. Paused dims the cover (kit flag `home_np_dims_paused`, applied in `home.c` from the player state and at once
+  from the key's tap).
+- **Changed from the mockup:** the pill is 40 px high and both lines are 14 px (not 36 px / 13 / 10 px): the device has no
+  Japanese-capable face smaller than 14 px.
+- **Verified:** host tests and `check-theme` pass. In the emulator: no track hides the pill; a playing song shows cover, title,
+  artist and a pause key; the key pauses (cover dims, key shows play) and resumes; the pill opens Now Playing; it is back after
+  returning to Home; Quick Settings opens over Home; the default theme's Home is unchanged.
+- **NOT verified (only the DISC can show):** how the pill sits against the real bezel and how legible 14 px is there, a Japanese
+  title and artist inside the pill, the dimmed cover over a real cover, the purple tile on the real panel.
