@@ -7,6 +7,9 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "musicdb.h"
+#include "plcover.h"
+#include "cthumb.h"
+#include "ipc.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +24,8 @@ static long g_pid;
 static char g_name[160];
 static lv_obj_t *g_title_lbl, *g_song_list;
 static lv_obj_t *g_play_btn, *g_shuffle_btn;   /* LV_STATE_DISABLED when the playlist is empty */
+static lv_obj_t *g_pill[3], *g_round[3];       /* the pill row (Play, Shuffle, menu) and Stock's round keys: the theme picks one */
+static lv_obj_t *g_play_rk, *g_shuffle_rk;
 static lv_obj_t *g_menu, *g_dialog;   /* transient popups on lv_layer_top */
 
 /* Deletes async: callers run inside LV_EVENT_CLICKED handlers on descendants of *p, so a
@@ -34,8 +39,8 @@ static void close_pop(lv_obj_t **p){ if(*p){ lv_obj_delete_async(*p); *p = NULL;
  * classifies and styles them like a populated playlist's, and LVGL sends no press/click to them.
  * The disabled look (one neutral colour for both labels, faded button) is set up in plview_create. */
 static void pl_set_transport_enabled(int on){
-    lv_obj_t *btns[2] = { g_play_btn, g_shuffle_btn };
-    for(int i=0;i<2;i++){
+    lv_obj_t *btns[4] = { g_play_btn, g_shuffle_btn, g_play_rk, g_shuffle_rk };
+    for(int i=0;i<4;i++){
         if(!btns[i]) continue;
         lv_obj_t *l = lv_obj_get_child(btns[i], 0);
         if(on){ lv_obj_remove_state(btns[i], LV_STATE_DISABLED); if(l) lv_obj_remove_state(l, LV_STATE_DISABLED); }
@@ -68,6 +73,7 @@ static void plv_song_cb(lv_event_t *e){
     if(i<0) return;
     int pos=mdb_playlist_occurrence_pos(g_pid,g_songs[i].occurrence);
     if(pos<=0){ ui_toast("Couldn't find that song"); return; }
+    cthumb_cancel();
     if(ui_play_playlist(g_pid,pos)) screen_show(SCR_NOWPLAYING);
 }
 static void plv_bind(row_slot_t *s, int fresh){
@@ -100,8 +106,130 @@ static void plv_bind(row_slot_t *s, int fresh){
     } else lv_obj_add_flag(d,LV_OBJ_FLAG_HIDDEN);
     indic_row_fit(r,t,a); theme_list_row(r);
 }
+/* ---- Stock's rows: a 42 px cover, title, artist, duration; the playing song marked ------------------------------------ */
+#define PV_ROW_H 50
+#define PV_COVER 42
+#define PV_SLACK 1
+typedef struct { lv_obj_t *img, *bars; int have, playing; char path[TRACK_PATH_MAX]; } pvslot_t;
+static pvslot_t g_pv[ROW_POOL_MAX_SLOTS];
+static track_state_t g_nowst;                 /* the playing track, copied once a pass (static: it is large) */
+static char g_play_path[TRACK_PATH_MAX];
+static int g_pv_hooked;
+static int stock_on(void){ return theme_kit()->playlist_cards; }
+static void pv_show_keys(void);
+static int pv_slot_no(const row_slot_t *s){ return (int)(s - s->pool->slots); }
+
+static void plv_bind_stock(row_slot_t *s, int fresh){
+    int si = pv_slot_no(s);
+    if(si < 0 || si >= ROW_POOL_MAX_SLOTS) return;
+    pvslot_t *pv = &g_pv[si];
+    if(fresh){
+        s->row=lv_button_create(g_song_list);
+        lv_obj_clear_flag(s->row,LV_OBJ_FLAG_SCROLLABLE);
+        ui_on(s->row,plv_song_cb,LV_EVENT_SHORT_CLICKED,s,"playlistview.plv_song",UI_CORE);
+        ui_on(s->row,plv_remove_cb,LV_EVENT_LONG_PRESSED,s,"playlistview.plv_remove.long",UI_CORE);
+        for(int j=0;j<3;j++) s->label[j]=indic_label_create(s->row);
+    }
+    row_slot_reset(s);                          /* drops the cover and bars of the song this slot showed before */
+    lv_obj_t *r=s->row,*t=s->label[0],*a=s->label[1],*d=s->label[2];
+    mdb_playlist_display_t *song=&g_songs[s->index];
+    lv_obj_set_size(r,268,PV_ROW_H); lv_obj_set_style_radius(r,12,0);
+    lv_obj_set_style_bg_color(r,TC(LIST_PRESSED),LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r,LV_OPA_70,LV_STATE_PRESSED);
+    lv_obj_t *ph=lv_obj_create(r);              /* the cover's place: dark until the picture arrives */
+    lv_obj_remove_style_all(ph);
+    lv_obj_set_pos(ph,8,4); lv_obj_set_size(ph,PV_COVER,PV_COVER);
+    lv_obj_clear_flag(ph,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(ph,8,0); lv_obj_set_style_clip_corner(ph,true,0);
+    lv_obj_set_style_bg_color(ph,TC(SURFACE),0); lv_obj_set_style_bg_opa(ph,LV_OPA_COVER,0);
+    kit_keep(ph);
+    pv->img=lv_image_create(ph);
+    lv_obj_clear_flag(pv->img,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_flag(pv->img,LV_OBJ_FLAG_HIDDEN); kit_keep(pv->img);
+    pv->bars=lv_obj_create(r);                  /* three static bars before the title: shown on the playing song only */
+    lv_obj_remove_style_all(pv->bars);
+    lv_obj_set_pos(pv->bars,58,8); lv_obj_set_size(pv->bars,13,14);
+    lv_obj_clear_flag(pv->bars,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE); lv_obj_add_flag(pv->bars,LV_OBJ_FLAG_HIDDEN);
+    static const int hts[3]={8,14,6};
+    for(int b=0;b<3;b++){
+        lv_obj_t *bar=lv_obj_create(pv->bars);
+        lv_obj_remove_style_all(bar);
+        lv_obj_set_size(bar,3,hts[b]); lv_obj_set_pos(bar,b*5,14-hts[b]);
+        lv_obj_set_style_radius(bar,1,0); lv_obj_set_style_bg_color(bar,TC(ACCENT_PRIMARY),0); lv_obj_set_style_bg_opa(bar,LV_OPA_COVER,0);
+        lv_obj_clear_flag(bar,LV_OBJ_FLAG_CLICKABLE); kit_keep(bar);
+    }
+    kit_keep(pv->bars);
+    pv->have=0; pv->playing=0; pv->path[0]=0;
+    lv_label_set_text(t,song->title); lv_label_set_long_mode(t,LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(t,58,5); lv_obj_set_size(t,152,19);
+    lv_obj_set_style_text_font(t,TF(USER_16),0); lv_obj_set_style_text_color(t,TC(TEXT_PRIMARY),0);
+    lv_label_set_text(a,song->artist); lv_label_set_long_mode(a,LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(a,58,26); lv_obj_set_size(a,152,16);
+    lv_obj_set_style_text_font(a,TF(USER_14),0); lv_obj_set_style_text_color(a,TC(TEXT_SECONDARY),0);
+    char dur[16]; plcover_dur_text(song->dur_ms,dur,sizeof dur);
+    lv_label_set_text(d,dur); lv_obj_set_pos(d,214,16); lv_obj_set_size(d,46,18);
+    lv_obj_set_style_text_align(d,LV_TEXT_ALIGN_RIGHT,0);
+    lv_obj_set_style_text_font(d,TF(UI_14),0); lv_obj_set_style_text_color(d,TC(TEXT_SECONDARY),0);
+    if(!dur[0]) lv_obj_add_flag(d,LV_OBJ_FLAG_HIDDEN);
+    indic_row_fit(r,t,a); theme_list_row(r);
+}
+/* Covers and the playing mark for the rows near the viewport; the other bound rows have their pictures cleared (the cache
+ * may free them). A row's file path is read once, for the whole window together, when it first comes near. */
+static void pv_paint(void){
+    if(!stock_on() || !g_song_list || !g_rows.count || !g_songs) return;
+    cthumb_frame();
+    int pitch=g_rows.pitch, top=lv_obj_get_scroll_y(g_song_list), h=lv_obj_get_height(g_song_list), lo=0, hi=-1;
+    int have_win=plcover_window(top/pitch,(top+h-1)/pitch,g_rows.count,PV_SLACK,&lo,&hi);
+    int need=0;
+    for(int j=0;j<g_rows.capacity;j++){
+        row_slot_t *s=&g_rows.slots[j];
+        if(have_win && s->row && s->index>=lo && s->index<=hi && s->index<g_fill_n && !g_pv[j].have) need=1;
+    }
+    if(need && mdb_ui_read_begin()){
+        for(int j=0;j<g_rows.capacity;j++){
+            row_slot_t *s=&g_rows.slots[j];
+            if(!s->row || s->index<lo || s->index>hi || s->index>=g_fill_n || g_pv[j].have) continue;
+            if(!mdb_playlist_path(g_pid,g_songs[s->index].occurrence,g_pv[j].path,sizeof g_pv[j].path)) g_pv[j].path[0]=0;
+            g_pv[j].have=1;
+        }
+        mdb_ui_read_end();
+    }
+    ipc_get_state(&g_nowst);
+    snprintf(g_play_path,sizeof g_play_path,"%s",g_nowst.have_track ? g_nowst.path : "");
+    for(int j=0;j<g_rows.capacity;j++){
+        row_slot_t *s=&g_rows.slots[j];
+        if(!s->row || s->index<0 || !g_pv[j].img) continue;
+        pvslot_t *pv=&g_pv[j];
+        int near=have_win && s->index>=lo && s->index<=hi && pv->have && pv->path[0];
+        const lv_image_dsc_t *d=near ? cthumb_get(pv->path,PV_COVER) : NULL;
+        if(d){
+            if(lv_image_get_src(pv->img)!=d) lv_image_set_src(pv->img,d);
+            lv_obj_clear_flag(pv->img,LV_OBJ_FLAG_HIDDEN);
+        } else {
+            if(lv_image_get_src(pv->img)) lv_image_set_src(pv->img,NULL);
+            lv_obj_add_flag(pv->img,LV_OBJ_FLAG_HIDDEN);
+        }
+        int playing=near && g_play_path[0] && !strcmp(pv->path,g_play_path);
+        if(playing!=pv->playing){
+            pv->playing=playing;
+            lv_obj_t *t=s->label[0];
+            lv_obj_set_style_text_color(t,playing?TC(ACCENT_PRIMARY):TC(TEXT_PRIMARY),0);
+            lv_obj_set_pos(t,playing?74:58,5); lv_obj_set_width(t,playing?136:152);
+            if(playing) lv_obj_clear_flag(pv->bars,LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(pv->bars,LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+static void pv_on_scroll(lv_event_t *e){ (void)e; pv_paint(); }   /* hooked after the pool's own handler, so rows are bound first */
+static void pv_on_ready(void){ pv_paint(); }
+static void pv_tick(lv_timer_t *t){                               /* the playing song changed while the page is open */
+    (void)t;
+    if(!stock_on() || screen_current()!=SCR_PLVIEW) return;
+    ipc_get_state(&g_nowst);
+    const char *now=g_nowst.have_track ? g_nowst.path : "";
+    if(strcmp(now,g_play_path)) pv_paint();
+}
 static int plv_reload_read(void){
     if(!g_song_list) return 0;
+    pv_show_keys();
     mdb_playlist_display_t *songs=NULL;
     int n=mdb_playlist_display(g_pid,&songs);
     if(n<0){ ui_toast("Library busy - reopen to refresh"); return 0; }
@@ -109,7 +237,8 @@ static int plv_reload_read(void){
     free(g_songs); g_songs=songs;
     lv_obj_clean(g_song_list); lv_obj_scroll_to_y(g_song_list,0,LV_ANIM_OFF);
     theme_title_text(g_title_lbl,g_name);
-    g_fill_n=n; g_two_line=0; g_row_height=46;
+    g_fill_n=n; g_two_line=0; g_row_height=stock_on() ? PV_ROW_H : 46;
+    memset(g_pv,0,sizeof g_pv);
     pl_set_transport_enabled(n>0);
     if(!n){
         lv_obj_t *l=indic_label_create(g_song_list);
@@ -125,7 +254,12 @@ static int plv_reload_read(void){
     }
     if(scripts) g_row_height=LV_MAX(g_row_height,5+indic_font_height_scripts(TF(USER_16),scripts)+
         1+indic_font_height_scripts(TF(USER_14),scripts)+5);
-    if(!row_pool_start(&g_rows,g_song_list,n,g_row_height,6,0,11,0,0,g_two_line,plv_bind)) ui_toast("Out of memory");
+    if(!row_pool_start(&g_rows,g_song_list,n,g_row_height,6,0,11,0,0,g_two_line,stock_on() ? plv_bind_stock : plv_bind)) ui_toast("Out of memory");
+    else if(stock_on()){
+        if(!g_pv_hooked){ lv_obj_add_event_cb(g_song_list,pv_on_scroll,LV_EVENT_SCROLL,NULL); g_pv_hooked=1; }
+        cthumb_set_ready_cb(pv_on_ready);
+        pv_paint();
+    }
     { static int hinted=0; if(!hinted) hinted=ui_toast_hint("Hold a song to remove it"); }
     return 1;
 }
@@ -301,7 +435,7 @@ static void open_menu_cb(lv_event_t *e){
     card_btn(c, 116, 216, "Delete Playlist", TC(SURFACE_RAISED), TC(STATUS_DANGER), del_menu_cb);
 }
 
-static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_back(); }
+static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED){ cthumb_cancel(); screen_back(); } }
 
 /* ---- screen ------------------------------------------------------------- */
 static lv_obj_t *icon_btn(lv_obj_t *root, int x, int y, int w, const char *sym,
@@ -324,6 +458,32 @@ static lv_obj_t *icon_btn(lv_obj_t *root, int x, int y, int w, const char *sym,
     lv_obj_set_style_text_color(l, fg, 0);
     lv_obj_center(l);
     return b;
+}
+/* Stock's round key: a 46 px disc with one symbol (same callbacks, same disabled look as the pills) */
+static lv_obj_t *round_key(lv_obj_t *root, int x, int y, lv_color_t bg, const char *sym, lv_color_t fg, lv_event_cb_t cb){
+    lv_obj_t *b = lv_button_create(root);
+    lv_obj_remove_style_all(b);
+    lv_obj_set_pos(b, x, y); lv_obj_set_size(b, 46, 46);
+    lv_obj_set_ext_click_area(b, 4);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(b, bg, 0); lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(b, LV_OPA_70, LV_STATE_PRESSED);
+    lv_obj_set_style_opa(b, LV_OPA_60, LV_STATE_DISABLED);
+    ui_on(b, cb, LV_EVENT_CLICKED, NULL, "playlistview.cb", UI_CORE);
+    lv_obj_t *l = indic_label_create(b);
+    lv_label_set_text(l, sym);
+    lv_obj_set_style_text_color(l, fg, 0);
+    lv_obj_set_style_text_color(l, TC(TEXT_DISABLED), LV_STATE_DISABLED);
+    lv_obj_center(l);
+    return b;
+}
+/* the theme picks the pill row or the round keys each time the page opens */
+static void pv_show_keys(void){
+    int stock = stock_on();
+    for(int i = 0; i < 3; i++){
+        if(g_pill[i]){ if(stock) lv_obj_add_flag(g_pill[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_clear_flag(g_pill[i], LV_OBJ_FLAG_HIDDEN); }
+        if(g_round[i]){ if(stock) lv_obj_clear_flag(g_round[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_round[i], LV_OBJ_FLAG_HIDDEN); }
+    }
 }
 void plview_create(lv_obj_t *root){
     lv_obj_set_style_bg_color(root, TC(CANVAS), 0);
@@ -358,6 +518,25 @@ void plview_create(lv_obj_t *root){
         lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
         lv_obj_align(d, LV_ALIGN_CENTER, (i-1)*7, 0);   /* -7 / 0 / +7 px */
     }
+
+    g_pill[0] = g_play_btn; g_pill[1] = g_shuffle_btn; g_pill[2] = menu_btn;
+    /* Stock: three round keys instead (Play red, Shuffle, menu), built here and shown by the theme in pv_show_keys */
+    g_play_rk    = round_key(root,  97, 64, TC(ACCENT_PRIMARY), LV_SYMBOL_PLAY, theme_on_color(TC(ACCENT_PRIMARY)), play_cb);
+    g_shuffle_rk = round_key(root, 157, 64, TC(SURFACE_RAISED), LV_SYMBOL_SHUFFLE, TC(TEXT_PRIMARY), shuffle_cb);
+    lv_obj_t *menu_rk = round_key(root, 217, 64, TC(SURFACE_RAISED), "", TC(TEXT_SECONDARY), open_menu_cb);
+    for(int i = 0; i < 3; i++){
+        lv_obj_t *d = lv_obj_create(menu_rk);
+        lv_obj_remove_style_all(d);
+        lv_obj_clear_flag(d, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(d, 4, 4);
+        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(d, TC(TEXT_SECONDARY), 0);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        lv_obj_align(d, LV_ALIGN_CENTER, (i-1)*7, 0);
+    }
+    g_round[0] = g_play_rk; g_round[1] = g_shuffle_rk; g_round[2] = menu_rk;
+    pv_show_keys();
+    lv_timer_create(pv_tick, 1000, NULL);
 
     g_song_list = lv_obj_create(root);
     lv_obj_remove_style_all(g_song_list);
