@@ -39,3 +39,4 @@ tests/qspage_test
 tests/dacinfo_test
 tests/btmedia_test
 tests/addedsort_test
+tests/plcover_test
