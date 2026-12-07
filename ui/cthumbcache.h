@@ -25,6 +25,9 @@ int ctc_reserve(ctc_t *c, uint64_t key, int *evicted);
 /* A worker's result for slot: 1 and the entry becomes READY (ok) or FAILED; 0 and nothing changes when the slot no longer
  * holds key (it was evicted and reused while decoding), so the caller drops its pixels. */
 int ctc_finish(ctc_t *c, int slot, uint64_t key, int ok);
+/* A temporary refusal (card busy, decoder busy): releases a PENDING entry still holding key so a later get asks again.
+ * 1 released; 0 when the slot is not pending or holds another key. */
+int ctc_abort(ctc_t *c, int slot, uint64_t key);
 /* The PENDING slot touched most recently, or -1. */
 int ctc_next_pending(ctc_t *c);
 /* Frees PENDING entries not touched this frame; returns how many. */

@@ -44,6 +44,13 @@ int ctc_finish(ctc_t *c, int slot, uint64_t key, int ok){
     e->st = ok ? CTC_READY : CTC_FAILED;
     return 1;
 }
+int ctc_abort(ctc_t *c, int slot, uint64_t key){
+    if(slot < 0 || slot >= c->n) return 0;
+    ctc_entry_t *e = &c->e[slot];
+    if(e->st != CTC_PENDING || e->key != key) return 0;
+    memset(e, 0, sizeof *e);
+    return 1;
+}
 int ctc_next_pending(ctc_t *c){
     int best = -1;
     for(int i = 0; i < c->n; i++)

@@ -91,11 +91,20 @@ static void test_free_slot_is_used_before_evicting(void){
     int ev = -2; int s3 = ctc_reserve(&c, ctc_key("/C", 42), &ev);
     CHECK(s3 >= 0 && ev == -1, "an empty slot is used before anything is evicted");
 }
+static void test_abort_frees_a_pending_entry_for_a_later_retry(void){
+    ctc_entry_t st[3]; ctc_t c; ctc_init(&c, st, 3);
+    uint64_t A = ctc_key("/A", 42), B = ctc_key("/B", 42); ctc_state_t s;
+    int sa = ctc_reserve(&c, A, NULL), sb = ctc_reserve(&c, B, NULL);
+    CHECK(ctc_abort(&c, sa, B) == 0, "a wrong key is refused");
+    CHECK(ctc_abort(&c, sa, A) == 1 && ctc_lookup(&c, A, &s) == -1, "a pending entry is released: a later get asks again");
+    ctc_finish(&c, sb, B, 1);
+    CHECK(ctc_abort(&c, sb, B) == 0 && ctc_lookup(&c, B, &s) == sb && s == CTC_READY, "a ready cover is never aborted");
+}
 int main(void){
     test_key_depends_on_path_and_size(); test_reserve_is_pending_and_never_duplicated(); test_failed_is_remembered();
     test_ready(); test_evicts_least_recent_not_used_this_frame(); test_everything_in_use_this_frame_refuses();
     test_next_pending_is_the_most_recently_touched(); test_stale_pending_is_dropped();
-    test_late_result_for_a_reassigned_slot_is_refused(); test_free_slot_is_used_before_evicting();
+    test_late_result_for_a_reassigned_slot_is_refused(); test_free_slot_is_used_before_evicting(); test_abort_frees_a_pending_entry_for_a_later_retry();
     if(g_fail){ fprintf(stderr, "cthumbcache_test: FAILED\n"); return 1; }
     printf("cthumbcache_test: all passed\n"); return 0;
 }
