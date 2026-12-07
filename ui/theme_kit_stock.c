@@ -246,6 +246,63 @@ static lv_obj_t *car_new(lv_event_cb_t cb, void *ud, const char *action){
     ui_on(b, cb, LV_EVENT_CLICKED, ud, action, UI_REACHABLE);
     return b;
 }
+/* Home's Now Playing capsule, restyled as the mini player under the battery: a round cover, the title over the artist and
+ * one white round play/pause key; the whole pill opens Now Playing, the key plays or pauses (home.c wires both). It is
+ * hidden until a track is loaded (stock_home_progress). */
+#define MINI_X 68
+#define MINI_Y 44
+#define MINI_W 224
+#define MINI_H 40
+#define MINI_COVER 28
+static void mini_dress(const home_parts_t *p){
+    lv_obj_t *np = p->np;
+    if(!np) return;
+    lv_obj_set_pos(np, MINI_X, MINI_Y);
+    lv_obj_set_size(np, MINI_W, MINI_H);
+    lv_obj_set_style_radius(np, MINI_H / 2, 0);
+    lv_obj_set_style_bg_opa(np, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(np, 0, 0);
+    lv_obj_add_flag(np, LV_OBJ_FLAG_HIDDEN);          /* shown by stock_home_progress once a track is loaded */
+    kit_keep(np);
+    if(p->np_thumb){
+        lv_obj_set_pos(p->np_thumb, 6, (MINI_H - MINI_COVER) / 2);
+        lv_obj_set_size(p->np_thumb, MINI_COVER, MINI_COVER);
+        lv_obj_set_style_bg_opa(p->np_thumb, LV_OPA_TRANSP, 0);   /* no accent disc behind the cover: paused fades it into the pill */
+        kit_keep(p->np_thumb);
+    }
+    if(p->np_art){                                    /* the cover is a 42 px picture: drawn smaller, clipped round by the thumb */
+        lv_obj_set_style_transform_pivot_x(p->np_art, 21, 0);   /* turn about the picture's own centre */
+        lv_obj_set_style_transform_pivot_y(p->np_art, 21, 0);
+        lv_obj_set_style_transform_scale(p->np_art, 256 * MINI_COVER / 42, 0);
+        kit_keep(p->np_art);
+    }
+    if(p->np_glyph){ lv_obj_set_style_text_font(p->np_glyph, TF(UI_14), 0); kit_keep(p->np_glyph); }
+    if(p->np_title){
+        lv_obj_set_x(p->np_title, 6 + MINI_COVER + 8);
+        lv_obj_set_style_text_font(p->np_title, TF(USER_14), 0);
+        kit_keep(p->np_title);
+    }
+    if(p->np_artist){
+        lv_obj_set_x(p->np_artist, 6 + MINI_COVER + 8);
+        lv_obj_set_style_text_font(p->np_artist, TF(USER_14), 0);
+        lv_obj_set_style_text_color(p->np_artist, TC(TEXT_SECONDARY), 0);
+        kit_keep(p->np_artist);
+    }
+    if(p->pp){
+        lv_obj_set_size(p->pp, MINI_COVER, MINI_COVER);
+        lv_obj_set_pos(p->pp, MINI_W - 6 - MINI_COVER, (MINI_H - MINI_COVER) / 2);
+        lv_obj_set_style_bg_color(p->pp, TC(TEXT_PRIMARY), 0);
+        lv_obj_set_style_bg_opa(p->pp, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(p->pp, TC(TEXT_PRIMARY), LV_STATE_PRESSED);
+        lv_obj_set_style_opa(p->pp, LV_OPA_70, LV_STATE_PRESSED);
+        kit_keep(p->pp);
+    }
+    if(p->pp_label){
+        lv_obj_set_style_text_font(p->pp_label, TF(UI_14), 0);
+        lv_obj_set_style_text_color(p->pp_label, theme_on_color(TC(TEXT_PRIMARY)), 0);
+        kit_keep(p->pp_label);
+    }
+}
 static void stock_home(const home_parts_t *p){
     home_set_backdrop_enabled(0);                      /* stock's Home is plain black */
     lv_obj_t *hide[] = { p->clock, p->date, p->weather, p->hint };
@@ -279,8 +336,7 @@ static void stock_home(const home_parts_t *p){
     car_dress(car_new(car_screen_cb, (void *)(intptr_t)SCR_SETTINGS, "home.settings"), IMG_SETTINGS, "Settings",
               LV_SYMBOL_SETTINGS);
 
-    /* stock's Home has neither a play key nor Search: both stay hidden (play/pause is on Now Playing and the side key) */
-    if(p->pp) lv_obj_add_flag(p->pp, LV_OBJ_FLAG_HIDDEN);
+    /* stock's Home has no Search; its play key is the mini player's (the capsule's own key stays) */
     if(p->search) lv_obj_add_flag(p->search, LV_OBJ_FLAG_HIDDEN);
 
     /* one page dot an item, centred under the caption; car_shape() lights the centred one */
@@ -296,7 +352,7 @@ static void stock_home(const home_parts_t *p){
         kit_keep(dot);
     }
 
-    if(p->np) lv_obj_add_flag(p->np, LV_OBJ_FLAG_HIDDEN);   /* the mini player takes it over (next step) */
+    mini_dress(p);
     /* open on Playlists, the old Now playing slot */
     lv_obj_update_layout(g_car);
     lv_obj_scroll_to_view(pl_btn, LV_ANIM_OFF);
@@ -307,7 +363,9 @@ static void stock_home_clock(const char *time){ dacscreen_set_clock(time); }
 /* Home's horizontal swipes belong to the carousel while it is on screen; Apps stays one tap away (Streaming) */
 int kit_home_owns_swipe(void){ return g_car && lv_obj_is_valid(g_car) && theme_kit()->home == stock_home; }
 static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv_color_t accent){
-    (void)pill; (void)progress; (void)have_track; (void)accent;   /* the carousel item shows no progress */
+    (void)progress; (void)accent;   /* the mini player shows no progress line */
+    if(!pill) return;
+    if(have_track) lv_obj_remove_flag(pill, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(pill, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* ---- Now Playing ----
@@ -1078,6 +1136,7 @@ const theme_kit_t theme_kit_stock = {
     .style = stock_style,
     .home = stock_home,
     .home_progress = stock_home_progress,
+    .home_np_dims_paused = 1,
     .nowplaying = stock_np,
     .np_progress = stock_np_progress,
     .receiver = stock_receiver,

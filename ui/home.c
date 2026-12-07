@@ -37,6 +37,7 @@ static lv_obj_t *g_np_thumb_glyph;
 static lv_obj_t *g_np_title;
 static lv_obj_t *g_np_artist;
 static lv_obj_t *g_np_state;
+static void np_paused_look(int playing);
 /* "something" theme (THEME_TRAIT_MATRIX_CLOCK): a block-matrix clock drawn into one canvas. Two can exist: Home's
  * (handle 0) and the screensaver's (handle 1); each has its own canvas, buffer and AM/PM label. */
 typedef struct { lv_obj_t *canvas, *ampm, *colon[2]; uint8_t *buf; int y; int drawn; char time[16]; } mclock_t;   /* time: drawn text */
@@ -210,6 +211,7 @@ static void pp_event_cb(lv_event_t *e)
         if(ui_press_travel() > HOME_TAP_SLOP) return;   /* a swipe across the key must not pause the music */
         if(ui_transport_command("0201000C0000") < 0) return;
         if (g_np_state) ui_pp_glyph(g_np_state, ui_pp_icon_playing(ui_transport_playing()));
+        np_paused_look(ui_transport_playing());
     }
 }
 
@@ -380,6 +382,10 @@ static void np_fit(int force){
 static void np_fit_async(void *p){ (void)p; np_fit(1); }
 
 static int g_rx_owned;   /* a receiver drives the capsule: main.c's local pushes are ignored until it lets go */
+/* A theme whose Home capsule is a small player (Stock) shows a paused song by dimming its cover: only the opacity changes. */
+static void np_paused_look(int playing){
+    if(g_np_thumb && theme_kit()->home_np_dims_paused) lv_obj_set_style_opa(g_np_thumb, playing ? LV_OPA_COVER : LV_OPA_50, 0);
+}
 static void now_playing_apply(const char *title, const char *artist, lv_color_t accent, bool playing)
 {
     g_accent = accent;
@@ -387,6 +393,7 @@ static void now_playing_apply(const char *title, const char *artist, lv_color_t 
     int changed = ui_label_set_changed(g_np_title, title ? title : tr("Not Playing"));
     changed |= ui_label_set_changed(g_np_artist, artist ? artist : tr("Library"));
     if (g_np_state) ui_pp_glyph(g_np_state, ui_pp_icon_playing(playing));
+    np_paused_look(playing);
     np_fit(changed);
 
     if (g_np_thumb) lv_obj_set_style_bg_color(g_np_thumb, accent, 0);
