@@ -1149,6 +1149,7 @@ lv_obj_t *kit_edge_header(lv_obj_t *root, const char *title, lv_event_cb_t back_
     lv_obj_t *ic = lv_label_create(back);
     ui_back_glyph(ic);
     lv_obj_align(ic, LV_ALIGN_CENTER, 0, -2);
+    if(theme_kit()->back_arrow_hidden) lv_obj_add_flag(ic, LV_OBJ_FLAG_HIDDEN);   /* Stock: no arrow on the rim */
     lv_obj_t *t = ui_title_label(root, title, TF(HEADER));
     lv_obj_set_style_text_color(t, TC(TEXT_PRIMARY), 0);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);

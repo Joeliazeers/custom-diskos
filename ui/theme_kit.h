@@ -184,6 +184,7 @@ typedef struct theme_kit {
                                                * face (bauhaus: as on its Home, and "5:53 PM" was too wide for the saver) */
     int np_keys_white;                        /* 1 = Now Playing key icons at rest are white (not the muted grey) */
     int beam_is_queue;                        /* 1 = the Beam key opens Up Next instead of the cast picker */
+    int back_arrow_hidden;                    /* 1 = the edge Back is an invisible target: no arrow drawn (swipe Back and the rim tap still work) */
     int home_np_dims_paused;                  /* 1 = Home's Now Playing capsule dims its cover while paused (Stock's mini player) */
     int fav_is_addpl;                         /* 1 = the heart key is "Add to Playlist" (favourites stay in Options) */
     int hub_lean;                             /* 1 = Options drops Up Next, Full-screen Art, Equalizer and Lyrics (stock: the
