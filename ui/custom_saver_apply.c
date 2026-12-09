@@ -3,6 +3,7 @@
 #include "custom_saver_apply.h"
 #include "custom_saver_db.h"
 #include "ipc.h"
+#include "art.h"
 #include "path_nosymlink.h"
 #include "sdio.h"
 #include "lvgl/src/libs/gif/gifdec.h"
@@ -17,6 +18,24 @@
 #pragma GCC diagnostic ignored "-Wunused-function"   /* overflow helpers the PNG-only build never calls */
 #include "tools/stb_image.h"
 #pragma GCC diagnostic pop
+/* PNG output for a converted still. Static and wrapping like cast_art.c; no stdio, no HDR. */
+#pragma GCC push_options
+#pragma GCC optimize ("wrapv", "no-strict-aliasing")
+#define STB_IMAGE_WRITE_STATIC
+#define STBIWDEF static inline
+#define STBI_WRITE_NO_STDIO
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "third_party/stb-1ee679ca/stb_image_write.h"
+static inline int stbi_write_hdr_to_func(stbi_write_func *f, void *c, int w, int h, int n, const float *p)
+{
+    (void)f; (void)c; (void)w; (void)h; (void)n; (void)p;
+    return 0;
+}
+#pragma GCC pop_options
+#undef STBIWDEF
+#undef STB_IMAGE_WRITE_IMPLEMENTATION
+#undef STBI_WRITE_NO_STDIO
+#undef STB_IMAGE_WRITE_STATIC
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -24,6 +43,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Stock constants (V2.57 mq_ui): picker folder 0x6a07b0, target 0x6a0850, NAME 0x6a08bc, TYPE 204 (li 0xcc at
@@ -301,17 +321,24 @@ static custom_gif_status ga_apply(const char *src, custom_gif_decode_fn decode) 
     return st;
 }
 
-/* ---- still images (slice 7). Stock constants (V2.57 mq_ui): output 0x6a08d8, NAME 0x6a08f8, TYPE 200 (li 0xc8 at
- * 0x47c4ac), extension test 0x47b560 (jpg, jpeg, png, bmp, lower-cased), magic test mq_player@0x482f80. ---- */
+/* ---- still images. Stock hands the picture to mq_player (0810 value 5 + path -> set_custom_cover_by_file), but on this
+ * Disc that converter wrote nothing and never answered (emulator and device: no custom_cover.png, no a810), so every
+ * PNG/JPEG/BMP apply timed out. diskOS now converts the picture itself, in diskos-artdec (a separate, resource-limited
+ * process, like cover art), and installs the result exactly as a GIF is installed: stage, back up, swap, one database
+ * transaction, one 0810 select. The row still has stock's NAME, path and TYPE 200 (li 0xc8 at mq_ui 0x47c4ac), extension
+ * test 0x47b560 (jpg, jpeg, png, bmp, lower-cased). ---- */
 #define GS_TARGET "/usr/data/fiio/custom_cover.png"
 #define GS_NAME "custom_cover.png"
-#define GS_MAX_BYTES (16 << 20)    /* diskOS limits, see the header */
-#define GS_MAX_PIXELS 8000000ULL
+#define GS_MAX_BYTES (8 << 20)         /* diskos-artdec's admission ceilings: a picture over them cannot be converted */
+#define GS_MAX_PIXELS 4194304ULL
 #define GS_OUT_BYTES (2 << 20)
 #define GS_OUT_DIM 1024
-enum { GS_IDLE, GS_START, GS_WAIT, GS_FINAL, GS_DONE };
-/* gs_mu guards every field. start/tick/poll run on the UI thread; the worker only finishes a FINAL operation. */
-static struct { int st, unresolved, stuck, reply, had, drop; unsigned op, prev; custom_gif_status res; pthread_t th; int th_live; } gs;
+#define GS_SIDE 360                    /* what the helper produces: the centre square at the panel size */
+#define GS_RAW "/tmp/.diskos-still.bgra"   /* helper output; same tmpfs as its staging directory (rename) */
+#define GS_DEADLINE_MS 20000
+enum { GS_IDLE, GS_RUN, GS_DONE };
+/* gs_mu guards every field. start/poll/tick run on the UI thread; the worker runs the whole conversion and install. */
+static struct { int st, stuck, drop, th_live; char src[GA_PATH]; custom_gif_status res; pthread_t th; } gs;
 static pthread_mutex_t gs_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static int gs_idle(void) {   /* callers hold ga_mu; DONE is only an unread result */
@@ -368,9 +395,8 @@ int custom_saver_source_kind(const char *name) {
     int kind = ga_source_ok(full) ? CUSTOM_SOURCE_GIF : gs_ext_ok(full) ? CUSTOM_SOURCE_STILL : 0;
     return !kind ? 0 : keep < n ? CUSTOM_SOURCE_TOO_LONG : bad ? CUSTOM_SOURCE_BAD_NAME : kind;
 }
-/* The converter reads the card itself (a player-owned handle). diskOS holds a lease only for this probe: a lease
- * across the 30 s window would stall the media handoff without protecting the player's handle (sdio.h:5). If the
- * card is handed off mid-conversion the player's read fails and a810 reports it, which rolls back. */
+/* Admission check on the card file (size and header limits, no symlink on the path), under a short SD lease. The helper
+ * opens the file again for the real conversion, under its own lease inside art_make_still. */
 static custom_gif_status gs_probe(const char *src) {
     struct stat sb;
     custom_gif_status st = CUSTOM_GIF_SD;
@@ -382,52 +408,7 @@ static custom_gif_status gs_probe(const char *src) {
     sd_io_end();
     return st;
 }
-static void gs_paths(char *tgt, char *stage, char *bak, char *db) {
-    ga_path(tgt, GS_TARGET, ""); ga_path(stage, GS_TARGET, ".stage");
-    ga_path(bak, GS_TARGET, ".bak"); ga_path(db, "/usr/data/fiio/db/theme.db", "");
-}
-/* Everything before the frame is sent; the caller owns the START state. */
-static custom_gif_status gs_begin(const char *src) {
-    char s[GA_PATH], tgt[GA_PATH], stage[GA_PATH], bak[GA_PATH], db[GA_PATH];
-    struct stat sb;
-    unsigned prev, op = 0;
-    ga_path(s, src, "");
-    gs_paths(tgt, stage, bak, db);
-    if(!custom_saver_path_no_symlinks(tgt) || ga_remove(stage) || ga_remove(bak)) return CUSTOM_GIF_STORAGE;
-    if(ipc_conv_busy()) return CUSTOM_GIF_CONVERSION;
-    custom_gif_status st = ga_db_status(custom_saver_db_previous(db, &prev), &(ga_notify_ctx){ IPC_GIF_SELECT_OK, 0 });
-    if(st) return st;
-    int had = !lstat(tgt, &sb);
-    if((had && !S_ISREG(sb.st_mode)) || (!had && errno != ENOENT)) return CUSTOM_GIF_STORAGE;
-    if((st = gs_probe(s)) || (had && (st = ga_backup(tgt, bak)))) return st;
-    switch(ipc_conv_start(src, &op)) {
-    case IPC_CONV_START_OK: gs.op = op; gs.prev = prev; gs.had = had; gs.unresolved = 0; return CUSTOM_GIF_OK;
-    case IPC_CONV_START_BUSY: st = CUSTOM_GIF_CONVERSION; break;
-    case IPC_CONV_START_PATH: st = CUSTOM_GIF_SOURCE; break;
-    default: st = CUSTOM_GIF_PLAYER;
-    }
-    ga_remove(bak);
-    return st;
-}
-custom_gif_status custom_still_start(const char *src) {
-    if(!src || !gs_ext_ok(src)) return CUSTOM_GIF_SOURCE;
-    if(pthread_mutex_trylock(&ga_mu)) return CUSTOM_GIF_BUSY;   /* a GIF apply is running */
-    custom_gif_status st = CUSTOM_GIF_CONVERSION;
-    custom_still_poll(NULL);   /* an unread result is discarded; reaps the worker */
-    pthread_mutex_lock(&gs_mu);
-    if(gs.stuck) st = CUSTOM_GIF_RESTORE;
-    else if(gs.st == GS_IDLE) gs.st = GS_START;
-    int mine = gs.st == GS_START;
-    pthread_mutex_unlock(&gs_mu);
-    if(mine) {
-        st = gs_begin(src);
-        pthread_mutex_lock(&gs_mu); gs.st = st ? GS_IDLE : GS_WAIT; pthread_mutex_unlock(&gs_mu);
-    }
-    pthread_mutex_unlock(&ga_mu);
-    ui_notify(UI_WAKE_STILL);
-    return st;
-}
-/* a810 success is not trusted until the PNG exists, is a regular file within bounds and decodes. */
+/* The converted PNG is not trusted until it exists, is a regular file within bounds and decodes. */
 static custom_gif_status gs_output(const char *path) {
     struct stat sb;
     int w, h, c, fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -465,23 +446,114 @@ unsigned char *custom_still_load(const char *path, int *w, int *h) {
     return px;
 }
 void custom_still_free(unsigned char *px) { stbi_image_free(px); }
-/* Worker: verify the output and select it, or put everything back. No other apply can start meanwhile. */
+/* ---- conversion + install (worker thread) ---- */
+static int64_t gs_now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+typedef struct { int fd, bad; } gs_sink;
+static void gs_write_cb(void *ctx, void *data, int n) {
+    gs_sink *k = ctx;
+    for(const char *p = data; n > 0 && !k->bad;) {
+        ssize_t w = write(k->fd, p, n);
+        if(w < 0 && errno == EINTR) continue;
+        if(w <= 0) { k->bad = w < 0 ? errno : ENOSPC; break; }
+        p += w; n -= (int)w;
+    }
+}
+/* The helper's 360x360 BGRA -> a PNG at stage. The raw file is the helper's published output (exact size checked there). */
+static custom_gif_status gs_raw_to_png(const char *raw, const char *stage) {
+    enum { N = GS_SIDE * GS_SIDE };
+    custom_gif_status st = CUSTOM_GIF_OUTPUT;
+    unsigned char *bgra = malloc((size_t)N * 4), *rgb = malloc((size_t)N * 3);
+    int in = open(raw, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if(bgra && rgb && in >= 0) {
+        size_t n = 0;
+        ssize_t r = 1;
+        while(n < (size_t)N * 4 && (r = read(in, bgra + n, (size_t)N * 4 - n)) != 0 && (r > 0 || errno == EINTR)) n += r > 0 ? r : 0;
+        char extra;
+        if(n == (size_t)N * 4 && read(in, &extra, 1) == 0) {
+            for(int i = 0; i < N; i++) { rgb[3 * i] = bgra[4 * i + 2]; rgb[3 * i + 1] = bgra[4 * i + 1]; rgb[3 * i + 2] = bgra[4 * i]; }
+            gs_sink k = { open(stage, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644), 0 };
+            if(k.fd < 0) st = ga_werr(errno);
+            else {
+                int ok = stbi_write_png_to_func(gs_write_cb, &k, GS_SIDE, GS_SIDE, 3, rgb, GS_SIDE * 3);
+                if(ok && !k.bad && fsync(k.fd)) k.bad = errno;
+                if(close(k.fd) && !k.bad) k.bad = errno;
+                st = k.bad ? ga_werr(k.bad) : ok ? CUSTOM_GIF_OK : CUSTOM_GIF_OUTPUT;
+                if(st) unlink(stage);
+            }
+        }
+    }
+    if(in >= 0) close(in);
+    free(bgra); free(rgb);
+    return st;
+}
+/* The helper's documented exit codes (tools/diskos_artdec.c) -> what the picker says. */
+static custom_gif_status gs_convert(const char *src, const char *raw, const char *stage) {
+    unlink(raw);
+    if(art_make_still(src, raw, gs_now_ms() + GS_DEADLINE_MS) != 0) {
+        switch(art_last_exit()) {
+        case 3: case 4: case 5: return CUSTOM_GIF_FORMAT;
+        case 6: return CUSTOM_GIF_DIMENSIONS;
+        case 7: return CUSTOM_GIF_SD;
+        default: return CUSTOM_GIF_CONVERT;   /* killed, timed out, or could not start: nothing was installed */
+        }
+    }
+    custom_gif_status st = gs_raw_to_png(raw, stage);
+    unlink(raw);
+    return st;
+}
+/* Same order and the same safety rules as ga_apply: the old image survives every failure. */
+static custom_gif_status gs_install(const char *src) {
+    char s[GA_PATH], tgt[GA_PATH], stage[GA_PATH], bak[GA_PATH], db[GA_PATH], raw[GA_PATH];
+    ga_path(s, src, "");
+    ga_path(tgt, GS_TARGET, ""); ga_path(stage, GS_TARGET, ".stage"); ga_path(bak, GS_TARGET, ".bak");
+    ga_path(db, "/usr/data/fiio/db/theme.db", ""); ga_path(raw, GS_RAW, "");
+    if(!custom_saver_path_no_symlinks(tgt)) return CUSTOM_GIF_STORAGE;
+    if(ga_remove(stage) || ga_remove(bak)) return CUSTOM_GIF_STORAGE;
+    ga_notify_ctx ctx = { IPC_GIF_SELECT_OK, 0 };
+    unsigned previous;
+    custom_gif_status st = ga_db_status(custom_saver_db_previous(db, &previous), &ctx);
+    if(st) return st;
+    struct stat sb;
+    int had = !lstat(tgt, &sb), swapped = 0, retain = 0;
+    if((had && !S_ISREG(sb.st_mode)) || (!had && errno != ENOENT)) return CUSTOM_GIF_STORAGE;
+    if((st = gs_probe(s))) return st;
+    st = gs_convert(s, raw, stage);
+    if(!st) st = gs_output(stage);
+    if(!st && had) st = ga_backup(tgt, bak);
+    if(!st) {
+        if(rename(stage, tgt)) st = ga_werr(errno);
+        else {
+            swapped = 1;
+            if(ga_syncdir(tgt)) st = CUSTOM_GIF_RESTORE;
+            else st = ga_db_status(custom_saver_db_install(db, GS_NAME, GS_TARGET, 200, GA_BUSY_MS, ga_notify, &ctx), &ctx);
+        }
+    }
+    if(st && swapped) {
+        if(ga_restore(tgt, bak, stage, had, &retain)) st = CUSTOM_GIF_RESTORE;
+        pthread_mutex_lock(&gs_mu); gs.stuck = retain; pthread_mutex_unlock(&gs_mu);
+        if(ctx.sent && ipc_saver_reselect(previous)) st = CUSTOM_GIF_RESTORE;
+    }
+    if(ga_remove(stage)) fprintf(stderr, "custom still: staging cleanup failed\n");
+    if(!retain && ga_remove(bak)) fprintf(stderr, "custom still: backup cleanup failed\n");
+    return st;
+}
 static void *gs_worker(void *unused) {
     (void)unused;
-    char tgt[GA_PATH], stage[GA_PATH], bak[GA_PATH], db[GA_PATH];
-    gs_paths(tgt, stage, bak, db);
-    custom_gif_status st = gs.reply ? gs_output(tgt) : CUSTOM_GIF_CONVERT;
-    if(!st) st = ga_db_status(custom_saver_db_install(db, GS_NAME, GS_TARGET, 200, GA_BUSY_MS, NULL, NULL),
-                              &(ga_notify_ctx){ IPC_GIF_SELECT_OK, 0 });
-    int retain = 0;
-    if(st) {   /* the player already removed the old PNG and stored LOCK_THEME 5 */
-        if(ga_restore(tgt, bak, stage, gs.had, &retain)) st = CUSTOM_GIF_RESTORE;
-        if(ipc_saver_reselect(gs.prev)) st = CUSTOM_GIF_RESTORE;
+    char src[GA_PATH];
+    pthread_mutex_lock(&gs_mu); snprintf(src, sizeof src, "%s", gs.src); pthread_mutex_unlock(&gs_mu);
+    custom_gif_status st = CUSTOM_GIF_CONVERSION;
+    pthread_mutex_lock(&ga_mu);   /* one apply at a time; the GIF path refuses while this one is RUN */
+    if(!ipc_apply_reserve()) {
+        st = gs_install(src);
+        ipc_apply_release();
     }
-    if(ga_remove(stage) || (!retain && ga_remove(bak))) fprintf(stderr, "custom still: cleanup failed\n");
-    ipc_conv_release(gs.op);
+    pthread_mutex_unlock(&ga_mu);
     pthread_mutex_lock(&gs_mu);
-    gs.res = st; gs.drop = !st; gs.stuck = retain; gs.st = GS_DONE;
+    gs.res = st; gs.drop = !st; gs.st = GS_DONE;
     pthread_mutex_unlock(&gs_mu);
     ui_notify(UI_WAKE_STILL);
     return NULL;
@@ -497,33 +569,31 @@ static void gs_reap(void) {
     if(join) pthread_join(th, NULL);
     if(drop) GA_CACHE_DROP("D:" GS_TARGET);
 }
-void custom_still_tick(void) {
-    gs_reap();
+custom_gif_status custom_still_start(const char *src) {
+    if(!src || !gs_ext_ok(src)) return CUSTOM_GIF_SOURCE;
+    if(pthread_mutex_trylock(&ga_mu)) return CUSTOM_GIF_BUSY;   /* a GIF apply is running */
+    custom_still_poll(NULL);   /* an unread result is discarded; reaps the worker */
+    custom_gif_status st = CUSTOM_GIF_OK;
     pthread_mutex_lock(&gs_mu);
-    if(gs.st != GS_WAIT) { pthread_mutex_unlock(&gs_mu); return; }
-    unsigned code;
-    ipc_conv_state c = ipc_conv_poll(gs.op, &code);
-    /* Only a confirmed completion permits finalization. A queue generation
-     * change does not prove that the old converter stopped writing. */
-    int done = c == IPC_CONV_DONE || c == IPC_CONV_FAILED;
-    gs.unresolved = !done && c != IPC_CONV_PENDING;
-    if(done) {
-        gs.reply = c == IPC_CONV_DONE; gs.st = GS_FINAL; gs.th_live = 1;
+    if(gs.stuck) st = CUSTOM_GIF_RESTORE;
+    else if(gs.st != GS_IDLE) st = CUSTOM_GIF_CONVERSION;
+    else {
+        snprintf(gs.src, sizeof gs.src, "%s", src);
         pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
-        int bad = pthread_create(&gs.th, &at, gs_worker, NULL);
+        gs.st = GS_RUN; gs.th_live = 1;
+        if(pthread_create(&gs.th, &at, gs_worker, NULL)) { gs.st = GS_IDLE; gs.th_live = 0; st = CUSTOM_GIF_STORAGE; }
         pthread_attr_destroy(&at);
-        if(bad) {
-            gs.th_live = 0;
-            gs.st = GS_WAIT;   /* retain the IPC result; retry on the next tick */
-        }
     }
     pthread_mutex_unlock(&gs_mu);
+    pthread_mutex_unlock(&ga_mu);
+    ui_notify(UI_WAKE_STILL);
+    return st;
 }
+void custom_still_tick(void) { gs_reap(); }
 custom_still_state custom_still_poll(custom_gif_status *result) {
     gs_reap();
     pthread_mutex_lock(&gs_mu);
-    custom_still_state r = gs.st == GS_IDLE ? CUSTOM_STILL_IDLE : gs.st == GS_DONE ? CUSTOM_STILL_DONE :
-                           gs.unresolved ? CUSTOM_STILL_UNRESOLVED : CUSTOM_STILL_PENDING;
+    custom_still_state r = gs.st == GS_IDLE ? CUSTOM_STILL_IDLE : gs.st == GS_DONE ? CUSTOM_STILL_DONE : CUSTOM_STILL_PENDING;
     if(r == CUSTOM_STILL_DONE) { if(result) *result = gs.res; gs.st = GS_IDLE; }
     pthread_mutex_unlock(&gs_mu);
     return r;
@@ -541,5 +611,5 @@ custom_gif_status custom_gif_apply(const char *src, custom_gif_decode_fn decode)
 }
 
 int custom_still_waiting(void){
-    pthread_mutex_lock(&gs_mu);int waiting=gs.st==GS_WAIT;pthread_mutex_unlock(&gs_mu);return waiting;
+    pthread_mutex_lock(&gs_mu);int waiting=gs.st==GS_RUN;pthread_mutex_unlock(&gs_mu);return waiting;
 }

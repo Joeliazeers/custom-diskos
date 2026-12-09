@@ -31,8 +31,8 @@ typedef enum {
     CUSTOM_GIF_RESTORE,     /* file restore, directory flush or player compensation failed */
     /* stills only */
     CUSTOM_GIF_FORMAT,      /* not a PNG, JPEG or BMP by magic (the converter's own test, mq_player@0x482f80) */
-    CUSTOM_GIF_CONVERT,     /* the converter reported failure (a810 nonzero): previous image kept */
-    CUSTOM_GIF_OUTPUT       /* a810 said success but the output PNG is missing, oversized or does not decode */
+    CUSTOM_GIF_CONVERT,     /* the helper was killed, timed out or could not start: previous image kept */
+    CUSTOM_GIF_OUTPUT       /* the converted PNG could not be written, or is missing, oversized or does not decode */
 } custom_gif_status;
 
 /* Returns 0 when the first frame of the staged file decodes. NULL selects the built-in decoder, which needs
@@ -40,21 +40,17 @@ typedef enum {
 typedef int (*custom_gif_decode_fn)(const char *staged_path);
 custom_gif_status custom_gif_apply(const char *src, custom_gif_decode_fn decode);
 
-/* Still-image installation through the stock converter (mq_ui@0x47c488-0x47c4f0 -> 0810 value 5 + path ->
- * mq_player@0x4f169c -> /usr/data/fiio/custom_cover.png + a810). Asynchronous: start returns at once, a main-loop
- * timer calls custom_still_tick(), the UI reads the outcome with custom_still_poll(). Both run on the UI thread
- * (the LVGL image cache is dropped there); the database and decode work runs on a short-lived worker thread.
- * Stock accepts jpg/jpeg/png/bmp (any case) with no size check. diskOS adds a limit on what it hands the player,
- * whose memory is unknown (120 MB machine, about 64 MB available): at most 16 MiB and 8 million pixels
- * (unverified on the Disc; a larger image would be decoded at 3-4 bytes per pixel inside mq_player, and
- * losing that process reboots the device). Start refuses with BUSY/CONVERSION while a GIF or still apply, an unreleased conversion
- * or an unresolved conversion is outstanding. Success needs a810 success AND an output PNG that decodes (at most
- * 2 MiB and 1024x1024); only then is the row (TYPE 200) updated and the image cache dropped. Every other
- * confirmed outcome restores the previous PNG and sends one compensating pathless 0810 for the previous style.
- * No a810 before the deadline (IPC_CONV_TIMEOUT_MS) is UNRESOLVED: nothing is restored and everything stays
- * blocked until a same-generation a810 confirms completion. A queue generation
- * change alone leaves the operation unresolved because it does not prove the
- * old converter stopped writing. */
+/* Still-image installation (PNG, JPEG, BMP). The stock route (0810 value 5 + path -> mq_player's converter) produced no
+ * file and no a810 reply on this Disc, so diskOS converts the picture itself: diskos-artdec (its own resource-limited
+ * process, art_make_still) cuts the centre square and scales it to 360x360, diskOS writes it as an RGB PNG, and the result
+ * is installed like a GIF: stage, back up the previous custom_cover.png, swap, one theme.db transaction (TYPE 200) with
+ * the 0810 select inside it, image cache dropped. Every failure restores the previous PNG and, if the player was already
+ * told, sends one compensating pathless 0810 for the previous style.
+ * Asynchronous: start returns at once (the whole job runs on a worker thread), a main-loop timer calls
+ * custom_still_tick(), the UI reads the outcome with custom_still_poll(). Both run on the UI thread (the LVGL image cache
+ * is dropped there). Limits are the helper's admission ceilings: at most 8 MiB and 4,194,304 pixels (and 4096 px a side).
+ * Start refuses with BUSY/CONVERSION while a GIF or still apply is outstanding. The result PNG must exist, be a regular
+ * file of at most 2 MiB and 1024x1024 and decode before anything is selected. */
 typedef enum { CUSTOM_STILL_IDLE, CUSTOM_STILL_PENDING, CUSTOM_STILL_UNRESOLVED, CUSTOM_STILL_DONE } custom_still_state;
 custom_gif_status custom_still_start(const char *src);   /* OK = started; else refused with nothing changed */
 void custom_still_tick(void);

@@ -10,6 +10,8 @@
  * Usage:
  *   diskos-artdec art   <input> <outdir>   writes <outdir>/c.bmp (148x148), t.bmp (42x42), b.bmp (360x360 blurred)
  *   diskos-artdec saver <input> <outfile>  writes 360x360 top-down BGRA (518400 bytes), for the vinyl screensaver
+ *   diskos-artdec still <input> <outfile>  the same output for a Custom lock-screen image: the picture is NOT stretched,
+ *                                          its centre square is cut out first (a round 360x360 panel fills edge to edge)
  * <input> is an audio file with an embedded picture (MP3/ID3v2.2-2.4, FLAC, MP4/M4A, WAV with an ID3 chunk) or a
  * plain JPEG/PNG/BMP/GIF picture, recognised by content, not by name. <outdir> must be an existing directory made
  * for this request; outputs are created exclusively (never overwritten) and the caller validates them.
@@ -730,6 +732,16 @@ static int make(const pic_t *p, int N, int box, int blurred, uint16_t **res){
     return ST_OK;
 }
 
+/* Keep the centre square of the picture (in place: every row moves towards the start, never past its source). The
+ * stored pixel grid is cropped before EXIF orientation, which then turns the square, so either order looks the same. */
+static void crop_centre_square(pic_t *p){
+    int side = p->w < p->h ? p->w : p->h, x0 = (p->w - side) / 2, y0 = (p->h - side) / 2;
+    if(side == p->w && side == p->h) return;
+    for(int y = 0; y < side; y++)
+        memmove(p->rgb + (size_t)y * side * 3, p->rgb + ((size_t)(y0 + y) * p->w + x0) * 3, (size_t)side * 3);
+    p->w = p->h = side;
+}
+
 /* Resource limits for this process. Returns -1 if any could not be applied: the helper then refuses to run
  * rather than decode untrusted input without them. */
 static int limits(void){
@@ -775,13 +787,15 @@ static int read_known(const char *path){
 int main(int argc, char **argv){
     if(argc != 4 && argc != 5) return ST_USAGE;
     if(limits()) return ST_LIMIT;
+    int still = !strcmp(argv[1], "still");
+    if(still && argc != 4) return ST_USAGE;
     resolving = !strcmp(argv[1], "resolve");
     if(argc == 5){
         checking = !strcmp(argv[1], "saver");
         if(!resolving && !checking) return ST_USAGE;
         if(read_known(argv[4]) != ST_OK) return ST_IO;
     }
-    int saver = !strcmp(argv[1], "saver");
+    int saver = !strcmp(argv[1], "saver") || still;
     if(!saver && !resolving && strcmp(argv[1], "art")) return ST_USAGE;
     g_fd = open(argv[2], O_RDONLY | O_CLOEXEC);
     if(g_fd < 0) return ST_IO;
@@ -836,6 +850,7 @@ int main(int argc, char **argv){
     }
     if(saver){
         uint16_t *img = NULL;
+        if(still) crop_centre_square(&pic);
         rc = make(&pic, 360, 0, 0, &img);
         stbi_image_free(pic.rgb);
         int made = 0;

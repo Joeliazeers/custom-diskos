@@ -222,6 +222,7 @@ static __thread int t_art_exit = -1;
 static __thread art_resolution *t_resolution;
 static __thread const art_picture_id *t_known;
 static __thread const art_picture_id *t_saver_picture;
+static __thread int t_still_mode;   /* saver_raw runs "still" (centre crop, no stretch) instead of "saver" */
 int art_last_exit(void){ return t_art_exit; }
 static int art_run_helper(const char *input, const char *saver_raw, const char *cover_bmp,
                     const char *thumb_bmp, const char *backdrop_bmp, int cancellable, unsigned gen0,
@@ -251,7 +252,7 @@ static int art_run_helper(const char *input, const char *saver_raw, const char *
     }
     /* everything the child needs is prepared before fork: after fork it only calls async-signal-safe functions */
     char *argv_art[] = { "diskos-artdec", "art", (char *)input, stage, NULL };
-    char *argv_sav[] = { "diskos-artdec", "saver", (char *)input, sv, known && known->length ? sk : NULL, NULL };
+    char *argv_sav[] = { "diskos-artdec", t_still_mode ? "still" : "saver", (char *)input, sv, known && known->length ? sk : NULL, NULL };
     char *argv_res[] = { "diskos-artdec", "resolve", (char *)input, stage,
                          t_known && t_known->length ? sk : NULL, NULL };
     char **argv = saver_raw ? argv_sav : t_resolution ? argv_res : argv_art;
@@ -502,6 +503,22 @@ static int art_make_all_ex_gen_leased(const char *track, const char *cover_bmp,
  * when the request was made, so time spent queued counts), revocation stops every attempt,
  * embedded art first then the sidecar cover files. Not cancellable by track skips (the saver checks its own
  * request generation before using the result). Blocking: call it from a worker thread, never the UI thread. */
+/* One picture file -> 360x360 BGRA for a Custom lock-screen image: the centre square, never stretched. Exactly the
+ * named file: unlike art_make_saver there is no fallback to a sibling cover, so a file that cannot be decoded fails
+ * instead of installing some other picture. Returns 0, or -1 with art_last_exit() telling why. */
+int art_make_still(const char *picture, const char *out_raw, int64_t deadline_ms){
+    unsigned kill0;
+    pthread_mutex_lock(&g_pid_mu); art_reap_leftovers_locked(); kill0 = g_kill_gen; pthread_mutex_unlock(&g_pid_mu);
+    if(!sd_io_begin()) return -1;
+    t_kill0 = kill0; t_kill_armed = 1;
+    t_still_mode = 1;
+    int r = art_run_helper(picture, out_raw, NULL, NULL, NULL, 0, 0, deadline_ms);
+    t_still_mode = 0;
+    t_kill_armed = 0;
+    sd_io_end();
+    return r == 0 ? 0 : -1;
+}
+
 int art_make_saver(const char *track, const char *out_raw, int64_t deadline_ms){
     unsigned kill0;
     /* collect abandoned children first: after an unreaped timeout admission stays closed, so this must not

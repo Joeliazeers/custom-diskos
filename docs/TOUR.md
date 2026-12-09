@@ -33,7 +33,7 @@ Pull down from the top edge to open the drawer and swipe up to close it. Drag Br
 |---|---|
 | Wi-Fi; Bluetooth | Toggle the radio. |
 | EQ | Switch between Off and the last preset, starting with Rock. |
-| Search; Rescan; Source; Screen off | Open Search, start or stop a library scan, open Audio Source, or turn the screen off. |
+| Search; Rescan; Source; Screen off; Screensaver | Open Search, start or stop a library scan, open Audio Source, turn the screen off, or show the screensaver at once (off by default). |
 | Shuffle; Favourite; Lyrics; Timer | Toggle Shuffle, toggle the current song's favourite state, open Lyrics, or open Sleep Timer. |
 | Gapless; High Gain; DRE | Toggle the named audio setting; High Gain reports unsupported firmware when its command is unavailable. |
 | ReplayGain; Outdoor; Theme | Open ReplayGain, toggle Outdoor Mode, or cycle to the next theme. |

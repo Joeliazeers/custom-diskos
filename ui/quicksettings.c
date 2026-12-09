@@ -40,7 +40,7 @@ LV_FONT_DECLARE(font_icons_20)          /* FontAwesome 20px - EQ + Search glyphs
 /* ---- tile palette ---------------------------------------------------------------------------- */
 enum { QT_WIFI, QT_BT, QT_EQ, QT_SEARCH, QT_LOCK, QT_RESCAN, QT_MODE, QT_SCREENOFF,
        QT_SHUFFLE, QT_FAV, QT_LYRICS, QT_TIMER, QT_GAPLESS, QT_GAIN, QT_DRE, QT_RG, QT_OUTDOOR, QT_THEME,
-       QT_BEAM, QT_COUNT };
+       QT_BEAM, QT_SAVER, QT_COUNT };
 
 typedef struct {
     const char       *cfg;      /* per-tile enable key */
@@ -71,6 +71,7 @@ static const qtile_t QTILES[QT_COUNT] = {
     [QT_RG]        = { "qs_t_rg",        "ReplayGain", LV_SYMBOL_VOLUME_MID,THEME_FONT_UI_20, 0, 0 },
     [QT_OUTDOOR]   = { "qs_t_outdoor",   "Outdoor",    WI_SUN,              THEME_FONT_ICON_20,         0, 1 },
     [QT_THEME]     = { "qs_t_theme",     "Theme",      WI_TINT,             THEME_FONT_ICON_20,         0, 1 },
+    [QT_SAVER]     = { "qs_t_saver",     "Screensaver", LV_SYMBOL_IMAGE,    THEME_FONT_UI_20, 0, 0 },   /* shows the saver at once (the Screen off tile also sleeps the panel); off by default */
     [QT_BEAM]      = { "qs_t_beam",      "Beam",       BEAM_GLYPH,          THEME_FONT_ICON_20,         0, 0 },   /* Cast 21: opt-in (owner decision 85); opens the Beam picker, lit + the device name while beaming */
 };
 
@@ -215,6 +216,7 @@ static void tile_short_cb(lv_event_t *e){
         case QT_MODE:      modes_open(); break;
         case QT_BEAM:      cast_ui_open(); break;   /* the picker explains a missing Wi-Fi itself; nothing is sent to the player */
         case QT_SCREENOFF: ui_request_sleep(); screen_show(SCR_SAVER); break;
+        case QT_SAVER:     screen_show(SCR_SAVER); break;   /* what the idle timer does; the next touch leaves it */
         case QT_SHUFFLE: {
             if(ui_book_active()){ ui_toast("Not available in books"); break; }   /* books stay in Single */
             int on = cfg_get_int("work_mode", 0) == 1 ? 0 : 1;                    /* Shuffle <-> Sequential */

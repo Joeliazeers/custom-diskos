@@ -40,5 +40,6 @@ void art_sidecar_signature(const char *track, uint64_t *h);
 int art_source_signature(const char *track, uint64_t *h);
 /* Vinyl saver cover: 360x360 top-down BGRA for the track (embedded, else sidecar). Blocking - worker threads only. */
 int art_make_saver_checked(const char *track, const char *out_raw, int64_t deadline_ms, const art_picture_id *expected);
+int art_make_still(const char *picture, const char *out_raw, int64_t deadline_ms);   /* Custom lock-screen image: centre-square 360x360 BGRA of exactly this file; 0 ok */
 int art_make_saver(const char *track, const char *out_raw, int64_t deadline_ms);   /* CLOCK_MONOTONIC ms */
 #endif
