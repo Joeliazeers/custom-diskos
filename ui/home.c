@@ -5,6 +5,9 @@
 #include "i18n.h"
 #include "theme.h"
 #include "theme_kit.h"
+#include "musicdb.h"
+#include "scanner.h"
+#include "system.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -205,10 +208,13 @@ static void weather_event_cb(lv_event_t *e)
     if (t && t[0]) weather_app_open();
 }
 
+static int g_idle_on;            /* the idle pill is up (defined with the rest of it, below) */
+static void idle_act(void);
 static void pp_event_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) == LV_EVENT_CLICKED){
         if(ui_press_travel() > HOME_TAP_SLOP) return;   /* a swipe across the key must not pause the music */
+        if(g_idle_on){ idle_act(); return; }            /* idle pill: the key starts music, it has nothing to pause */
         if(ui_transport_command("0201000C0000") < 0) return;
         if (g_np_state) ui_pp_glyph(g_np_state, ui_pp_icon_playing(ui_transport_playing()));
         np_paused_look(ui_transport_playing());
@@ -386,10 +392,111 @@ static int g_rx_owned;   /* a receiver drives the capsule: main.c's local pushes
 static void np_paused_look(int playing){
     if(g_np_thumb && theme_kit()->home_np_dims_paused) lv_obj_set_style_opa(g_np_thumb, playing ? LV_OPA_COVER : LV_OPA_50, 0);
 }
+/* ---- Idle pill (themes with home_idle_pill, i.e. Stock) ----------------------------------------------------------
+ * With nothing loaded the capsule would be empty / hidden, leaving Home's bottom bare on a fresh boot. It stays up and
+ * says what to do next:  no card -> "No SD card"; scanning -> "Scanning music"; empty library -> "No music found";
+ * a last-played track in song.db's MEMORY_PLAY -> "Continue" + that track (tap plays it and seeks back to where it
+ * stopped); otherwise "Not playing" (tap plays the whole library). English only, as the rest of the firmware. */
+enum { IDLE_NONE, IDLE_NO_SD, IDLE_SCAN, IDLE_EMPTY, IDLE_RESUME, IDLE_ALL };
+#define IDLE_PROBE_MS 3000
+static int g_idle_on;                        /* 1 = the capsule currently shows the idle pill */
+static int g_idle_kind = IDLE_NONE, g_idle_shown = IDLE_NONE;
+static char g_idle_path[TRACK_PATH_MAX];     /* IDLE_RESUME: the track to play */
+static char g_idle_label[2 * MDB_STR + 4];   /* IDLE_RESUME: "Title - Artist" */
+static char g_idle_shown_label[sizeof g_idle_label];
+static long g_idle_pos_ms;                   /* IDLE_RESUME: where it stopped (0 = from the start) */
+static uint32_t g_idle_probe_tick; static int g_idle_probed;
+static char g_resume_path[TRACK_PATH_MAX]; static long g_resume_ms; static uint32_t g_resume_start;   /* the seek owed after a Continue tap */
+
+static void idle_probe(void){
+    g_idle_probe_tick = lv_tick_get(); g_idle_probed = 1;
+    if(!sys_is_mounted("/proc/mounts", "/tmp/sdcard")){ g_idle_kind = IDLE_NO_SD; return; }
+    if(scanner_active()){ g_idle_kind = IDLE_SCAN; return; }
+    int total = mdb_total_song_count();
+    if(total < 0) return;                    /* DB busy / unreadable: keep what is showing */
+    if(total == 0){ g_idle_kind = IDLE_EMPTY; return; }
+    mdb_song_t cur; int pm = 0;
+    char path[TRACK_PATH_MAX];
+    if(mdb_current_play(&cur, &pm, NULL) && mdb_song_path(cur.id, path, sizeof path) == 1 && !mdb_is_book_path(path)){
+        snprintf(g_idle_path, sizeof g_idle_path, "%s", path);
+        g_idle_pos_ms = (pm >= 3000 && (cur.dur_ms <= 0 || pm < cur.dur_ms - 3000)) ? pm : 0;   /* a stale or end-of-track position starts over */
+        if(cur.artist[0]) snprintf(g_idle_label, sizeof g_idle_label, "%s - %s", cur.title, cur.artist);
+        else snprintf(g_idle_label, sizeof g_idle_label, "%s", cur.title);
+        g_idle_kind = IDLE_RESUME;
+    } else {
+        g_idle_path[0] = 0; g_idle_pos_ms = 0; g_idle_label[0] = 0;
+        g_idle_kind = IDLE_ALL;
+    }
+}
+static void idle_show_key(int on){
+    lv_obj_t *pp = g_np_state ? lv_obj_get_parent(g_np_state) : NULL;
+    if(!pp) return;
+    if(on) lv_obj_remove_flag(pp, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(pp, LV_OBJ_FLAG_HIDDEN);
+}
+static void idle_apply(void){
+    const char *t = "", *a = "";
+    int key = 0;
+    switch(g_idle_kind){
+    case IDLE_NO_SD:  t = tr("No SD card");       a = tr("Insert a card"); break;
+    case IDLE_SCAN:   t = tr("Scanning music");   a = tr("Please wait"); break;
+    case IDLE_EMPTY:  t = tr("No music found");   a = tr("Copy songs to SD"); break;
+    case IDLE_RESUME: t = tr("Continue");         a = g_idle_label; key = 1; break;
+    default:          t = tr("Not playing");      a = tr("Tap to play all songs"); key = 1; break;
+    }
+    int changed = ui_label_set_changed(g_np_title, t);
+    changed |= ui_label_set_changed(g_np_artist, a);
+    idle_show_key(key);
+    if(g_np_state) ui_pp_glyph(g_np_state, ui_pp_icon_playing(0));
+    np_paused_look(1);
+    np_fit(changed);
+    g_idle_shown = g_idle_kind; snprintf(g_idle_shown_label, sizeof g_idle_shown_label, "%s", g_idle_label);
+}
+static void idle_refresh(int force){
+    if(!g_np_title || !g_np_artist) return;
+    if(force || !g_idle_probed || lv_tick_elaps(g_idle_probe_tick) >= IDLE_PROBE_MS) idle_probe();
+    if(force || g_idle_kind != g_idle_shown || strcmp(g_idle_label, g_idle_shown_label)) idle_apply();
+}
+void home_idle_refresh(void){ if(g_idle_on && !g_rx_owned) idle_refresh(0); }
+static void idle_leave(void){ if(!g_idle_on) return; g_idle_on = 0; g_idle_shown = IDLE_NONE; idle_show_key(1); }
+static void idle_act(void){
+    if(g_idle_kind == IDLE_RESUME){
+        if(ui_play_song_by_path(g_idle_path)){
+            snprintf(g_resume_path, sizeof g_resume_path, "%s", g_idle_path);
+            g_resume_ms = g_idle_pos_ms; g_resume_start = lv_tick_get(); if(!g_resume_start) g_resume_start = 1;
+        }
+    } else if(g_idle_kind == IDLE_ALL){
+        ui_play_list(1, "", 1);
+    }                                        /* no card / scanning / empty: nothing to start */
+}
+/* Seek back to where the last session stopped, once, after the Continue track has really loaded and reported a
+ * position (pos_seq > path_seq); give up after 10 s. Called every main-loop pass: a no-op unless a seek is owed. */
+void home_resume_tick(const track_state_t *vs){
+    if(g_resume_ms <= 0 || !g_resume_start) return;
+    if(lv_tick_elaps(g_resume_start) > 10000 || !vs){ g_resume_ms = 0; return; }
+    if(!vs->have_track || strcmp(vs->path, g_resume_path) || vs->pos_seq <= vs->path_seq) return;
+    long ms = g_resume_ms; g_resume_ms = 0;
+    if(vs->position_ms < ms - 2000) ui_seek_to(ms);   /* the player already past it (user seeked): leave it */
+}
+
+/* the capsule: Now Playing, or while the idle pill is up whatever the pill offers */
+static void np_click_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    if (ui_press_travel() > HOME_TAP_SLOP) return;
+    if (g_idle_on){ idle_act(); return; }
+    screen_show(SCR_NOWPLAYING);
+}
+
 static void now_playing_apply(const char *title, const char *artist, lv_color_t accent, bool playing)
 {
     g_accent = accent;
 
+    if(!title && !artist && theme_kit()->home_idle_pill){   /* nothing loaded: the idle pill, not "Not Playing / Library" */
+        g_idle_on = 1; idle_refresh(1);
+        if(g_np_thumb) lv_obj_set_style_bg_color(g_np_thumb, accent, 0);
+        return;
+    }
+    idle_leave();
     int changed = ui_label_set_changed(g_np_title, title ? title : tr("Not Playing"));
     changed |= ui_label_set_changed(g_np_artist, artist ? artist : tr("Library"));
     if (g_np_state) ui_pp_glyph(g_np_state, ui_pp_icon_playing(playing));
@@ -568,7 +675,7 @@ void home_create(lv_obj_t *root)
     lv_obj_set_style_border_opa(g_np_capsule, LV_OPA_10, 0);
     lv_obj_set_style_border_width(g_np_capsule, 1, 0);
     lv_obj_clear_flag(g_np_capsule, LV_OBJ_FLAG_SCROLLABLE);
-    ui_on(g_np_capsule, nav_event_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)SCR_NOWPLAYING, "home.nowplaying", UI_CORE);
+    ui_on(g_np_capsule, np_click_cb, LV_EVENT_CLICKED, NULL, "home.nowplaying", UI_CORE);
 
     g_np_thumb = lv_obj_create(g_np_capsule);
     lv_obj_remove_style_all(g_np_thumb);

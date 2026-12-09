@@ -407,6 +407,7 @@ static void status_poll_cb(lv_timer_t *t){
     bt = bt_radio_on();
 
     home_set_status(batt, charging, wifi, bt);
+    home_idle_refresh();                          /* Stock's idle pill follows card / scan / library changes (no-op while a track is loaded) */
     dacscreen_set_battery(batt, charging);        /* the Stock USB DAC panel mirrors the battery (no-op without it) */
     custom_ov_feed_battery(batt, charging);   /* the Custom overlay reuses this read (no-op without a group) */
 }
@@ -5154,6 +5155,7 @@ int main(int argc, char **argv){
         if(!sender_dispatch(&st, playing) && !AP_PROOF_OWNED(&st, playing)) ho_tick(&st, playing);   /* Cast handoff: one early return while nothing is casting; the AirPlay proof build may own the loop instead */
         track_state_t vs; playback_display_state(&vs, &st);   /* 15a: what Now Playing / Home / saver draw (a copy of st while LOCAL) */
         if(!ui_receiver_in_use()) ui_record_play(&vs);
+        home_resume_tick(&vs);                        /* a Continue tap owes one seek (no-op otherwise) */
         int vplaying = ui_view_playing(), vchg = playback_view_changed();
         /* when the backlight is off (deep idle) nothing is visible - skip the whole
          * UI refresh; it catches up on wake (last/ last_playing stay stale). */

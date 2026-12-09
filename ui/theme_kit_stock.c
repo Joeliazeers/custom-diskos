@@ -139,7 +139,8 @@ static void stock_style(lv_obj_t *o, kit_role_t r){
 
 /* ---- Home: stock's carousel ---- */
 #define CAR_ITEM_W 170
-#define CAR_ITEM_H 230
+#define CAR_ITEM_H 190   /* picture 142 + caption: ends above the mini player (y 266), which a taller box used to overlap */
+#define CAR_BOX_H  290
 static lv_obj_t *g_car;
 
 /* the item at the centre is enlarged and captioned; its neighbours shrink and dim on the same line */
@@ -262,7 +263,7 @@ static void mini_dress(const home_parts_t *p){
     lv_obj_set_style_radius(np, MINI_H / 2, 0);
     lv_obj_set_style_bg_opa(np, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(np, 0, 0);
-    lv_obj_add_flag(np, LV_OBJ_FLAG_HIDDEN);          /* shown by stock_home_progress once a track is loaded */
+    lv_obj_set_ext_click_area(np, 14);                /* a thumb a little above or beside the pill still lands on it, not on the carousel item behind */
     kit_keep(np);
     if(p->np_thumb){
         lv_obj_set_pos(p->np_thumb, 6, (MINI_H - MINI_COVER) / 2);
@@ -312,7 +313,7 @@ static void stock_home(const home_parts_t *p){
     memset(g_car_dot, 0, sizeof g_car_dot);
     g_car = lv_obj_create(p->root);
     lv_obj_remove_style_all(g_car);
-    lv_obj_set_size(g_car, 360, CAR_ITEM_H + 60);
+    lv_obj_set_size(g_car, 360, CAR_BOX_H);
     lv_obj_set_pos(g_car, 0, 66);                      /* below the page dots */
     lv_obj_set_flex_flow(g_car, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_left(g_car, (360 - CAR_ITEM_W) / 2, 0);
@@ -366,7 +367,8 @@ int kit_home_owns_swipe(void){ return g_car && lv_obj_is_valid(g_car) && theme_k
 static void stock_home_progress(lv_obj_t *pill, int progress, int have_track, lv_color_t accent){
     (void)progress; (void)accent;   /* the mini player shows no progress line */
     if(!pill) return;
-    if(have_track) lv_obj_remove_flag(pill, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(pill, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(pill, LV_OBJ_FLAG_HIDDEN);   /* always up: with nothing loaded home.c fills it as the idle pill */
+    (void)have_track;
 }
 
 /* ---- Now Playing ----
@@ -1138,6 +1140,7 @@ const theme_kit_t theme_kit_stock = {
     .home = stock_home,
     .home_progress = stock_home_progress,
     .home_np_dims_paused = 1,
+    .home_idle_pill = 1,
     .back_arrow_hidden = 1,
     .list_h = 236,   /* ends at y 306: row text at x 53 is still on the panel */
     .nowplaying = stock_np,

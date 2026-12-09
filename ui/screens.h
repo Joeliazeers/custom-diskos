@@ -426,6 +426,8 @@ int  lyrics_live_timed(void);               /* 1 when the current track has time
 unsigned lyrics_live_gen(void);             /* changes when the live line's track or timed-ness changes */
 void home_set_now_playing(const char *title, const char *artist, lv_color_t accent, bool playing);
 void home_set_receiver(const char *title, const char *artist, lv_color_t accent, bool playing);   /* the receiver owns the capsule */
+void home_idle_refresh(void);                               /* Stock's idle pill (no card / no music / continue): re-probe + redraw, ~3 s (status poll) */
+void home_resume_tick(const track_state_t *vs);             /* after a Continue tap: seek back to where the track stopped, once */
 void home_release_receiver(void);   /* ... until this hands it back to main.c's local pushes */
 void home_set_art_src(const void *src);
 void home_set_backdrop(const char *src);   /* full-screen blurred album backdrop on Home */

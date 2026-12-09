@@ -188,6 +188,7 @@ typedef struct theme_kit {
                                                * where the round panel is still wide enough for their text */
     int back_arrow_hidden;                    /* 1 = the edge Back is an invisible target: no arrow drawn (swipe Back and the rim tap still work) */
     int home_np_dims_paused;                  /* 1 = Home's Now Playing capsule dims its cover while paused (Stock's mini player) */
+    int home_idle_pill;                       /* 1 = with nothing loaded Home's capsule stays up as an idle pill (no SD / no music / continue / play all) */
     int fav_is_addpl;                         /* 1 = the heart key is "Add to Playlist" (favourites stay in Options) */
     int hub_lean;                             /* 1 = Options drops Up Next, Full-screen Art, Equalizer and Lyrics (stock: the
                                                * queue key, the lyric pill, Settings and Quick Settings reach them) */
