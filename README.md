@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/stock-theme/stock-theme-mockups.png" alt="Mockups of the Stock theme: Home carousel, Now Playing, seek, lyrics, EQ editor and Playlists grid" width="100%">
+  <img src="docs/assets/stock-theme/stock-theme-screens.png" alt="The Stock theme on the Disc: Home, Playlists, Equalizer and Screensaver" width="100%">
 </p>
 
 <h1 align="center">
@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://b0hemia.github.io/diskOS/">Website</a> |
-  <a href="#this-fork-the-stock-theme">Mockups</a> |
+  <a href="#this-fork-the-stock-theme">Screenshots</a> |
   <a href="#before-you-install">Before you install</a> |
   <a href="#install">Install</a> |
   <a href="#update-restore-recover">Restore</a> |
@@ -47,18 +47,11 @@
 
 This fork of [b0hemia/diskOS](https://github.com/b0hemia/diskOS) adds a **Stock** theme (`theme_preset=7`, Settings > Display > Theme) that keeps the
 look and gestures of the Disc's factory V2.57 interface on top of diskOS. FiiO's own font and icons are read from the firmware at run time and are
-not part of this repository.
-
-<table>
-<tr>
-<td align="center"><img src="docs/assets/stock-theme/stock-now-playing.gif" width="240" alt="Animated mockup: the cover spins, a tap shows the controls, hold and turn seeks"><br><sub>Now Playing: spinning cover, tap for controls, turn to seek</sub></td>
-<td align="center"><img src="docs/assets/stock-theme/stock-home-carousel.gif" width="240" alt="Animated mockup of the Home carousel"><br><sub>Home carousel</sub></td>
-</tr>
-</table>
+not bundled; the one exception is the Playlists tile picture (`ui/stock_tile_playlist.c`), a recoloured copy of the stock tile that the firmware does not have.
 
 > [!NOTE]
-> These are **mockups drawn from scratch** (`tools/mockups/stock_mockups.py`), not screenshots: the tiles, glyphs and cover are generic
-> placeholders, and the layout follows the theme's design notes in `docs/superpowers/specs/`.
+> Screenshots from the diskOS emulator (stock V2.57 backend with the diskOS UI), shown on a round bezel.
+> Playlist names and covers are test data.
 
 What the Stock theme adds:
 
