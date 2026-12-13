@@ -62,8 +62,6 @@ What the Stock theme adds:
 - **EQ editor:** ten vertical faders, plus a Frequency / Q panel on each band (the player engine keeps ten bands).
 - **Custom images:** PNG, JPG and BMP stills are converted by diskOS itself and can be used as the screensaver.
 
-**[See every screen in the diskOS tour](docs/TOUR.md).**
-
 ## Built around the Disc
 
 ### For listening
@@ -74,7 +72,6 @@ What the Stock theme adds:
   track tags after a rescan.
 - Gurmukhi and Devanagari names are shaped correctly, and Urdu and Hebrew names read right
   to left.
-- Home's now-playing border shows playback progress in the halo theme.
 - Beam plays the Disc's music on Cast and AirPlay speakers and TVs on your Wi-Fi, from the
   Beam button on Now Playing, the Options page or an optional Quick Settings tile.
   Playback controls, volume keys and the volume dial control the receiver. If Beam
@@ -86,11 +83,10 @@ What the Stock theme adds:
   Artist, album artist and album sort tags set the order after a rescan, and featured artists
   ("feat.", "ft.") get their own Artists entry.
 - [Playlists, favourites, and books](docs/TOUR.md#playlists) keep different listening collections close.
-- [Themes and display choices](docs/TOUR.md#eight-themes) change the look of the interface.
 
 ### For tinkering
 
-- [Display settings](docs/TOUR.md#settings-display) let you change theme and type size.
+- [Display settings](docs/TOUR.md#settings-display) let you change brightness, type size and screen rotation.
 - [Quick Settings](docs/TOUR.md#quick-settings) lets you choose the controls in the pull-down drawer.
 - [Device settings](docs/TOUR.md#settings-device) include Debug Mode for temporary SSH access.
 - [Library settings](docs/TOUR.md#settings-library) include Tag Encoding
