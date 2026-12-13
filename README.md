@@ -43,6 +43,36 @@
 - **Flash time:** about 20 minutes, including the firmware check and verification.
 - **Going back:** restore the saved stock image, boot the stock UI once, or set stock as the default UI.
 
+## This fork: the Stock theme
+
+This fork of [b0hemia/diskOS](https://github.com/b0hemia/diskOS) adds a **Stock** theme (`theme_preset=7`, Settings > Display > Theme) that keeps the
+look and gestures of the Disc's factory V2.57 interface on top of diskOS. FiiO's own font and icons are read from the firmware at run time and are
+not part of this repository.
+
+<p align="center">
+  <img src="docs/assets/stock-theme/stock-theme-mockups.png" alt="Mockups of the Stock theme: Home carousel, Now Playing, seek, lyrics, EQ editor and Playlists grid" width="100%">
+</p>
+
+<table>
+<tr>
+<td align="center"><img src="docs/assets/stock-theme/stock-now-playing.gif" width="240" alt="Animated mockup: the cover spins, a tap shows the controls, hold and turn seeks"><br><sub>Now Playing: spinning cover, tap for controls, turn to seek</sub></td>
+<td align="center"><img src="docs/assets/stock-theme/stock-home-carousel.gif" width="240" alt="Animated mockup of the Home carousel"><br><sub>Home carousel</sub></td>
+</tr>
+</table>
+
+> [!NOTE]
+> These are **mockups drawn from scratch** (`tools/mockups/stock_mockups.py`), not screenshots: the tiles, glyphs and cover are generic
+> placeholders, and the layout follows the theme's design notes in `docs/superpowers/specs/`.
+
+What the Stock theme adds:
+
+- **Now Playing:** a bare, full-screen cover that turns while playing (24 s per turn, frozen when paused); a tap shows or hides the controls.
+- **Turn to seek:** hold and turn along the rim to jog through the song, with a `m:ss / m:ss` pill (60 s per turn).
+- **Home:** a Playlists tile, and a contextual pill at the bottom (No SD card, Scanning music, Not playing, or Continue with the last song).
+- **Playlists:** a cover grid with a "+" card, and a playlist page with round Play, Shuffle and menu keys.
+- **EQ editor:** ten vertical faders, plus a Frequency / Q panel on each band (the player engine keeps ten bands).
+- **Custom images:** PNG, JPG and BMP stills are converted by diskOS itself and can be used as the screensaver.
+
 ## See diskOS
 
 <table>
