@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/themes-home.png" alt="Eight diskOS themes on the Disc Home screen" width="100%">
+  <img src="docs/assets/stock-theme/stock-theme-mockups.png" alt="Mockups of the Stock theme: Home carousel, Now Playing, seek, lyrics, EQ editor and Playlists grid" width="100%">
 </p>
 
 <h1 align="center">
@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://b0hemia.github.io/diskOS/">Website</a> |
-  <a href="#see-diskos">Screenshots</a> |
+  <a href="#this-fork-the-stock-theme">Mockups</a> |
   <a href="#before-you-install">Before you install</a> |
   <a href="#install">Install</a> |
   <a href="#update-restore-recover">Restore</a> |
@@ -49,10 +49,6 @@ This fork of [b0hemia/diskOS](https://github.com/b0hemia/diskOS) adds a **Stock*
 look and gestures of the Disc's factory V2.57 interface on top of diskOS. FiiO's own font and icons are read from the firmware at run time and are
 not part of this repository.
 
-<p align="center">
-  <img src="docs/assets/stock-theme/stock-theme-mockups.png" alt="Mockups of the Stock theme: Home carousel, Now Playing, seek, lyrics, EQ editor and Playlists grid" width="100%">
-</p>
-
 <table>
 <tr>
 <td align="center"><img src="docs/assets/stock-theme/stock-now-playing.gif" width="240" alt="Animated mockup: the cover spins, a tap shows the controls, hold and turn seeks"><br><sub>Now Playing: spinning cover, tap for controls, turn to seek</sub></td>
@@ -72,21 +68,6 @@ What the Stock theme adds:
 - **Playlists:** a cover grid with a "+" card, and a playlist page with round Play, Shuffle and menu keys.
 - **EQ editor:** ten vertical faders, plus a Frequency / Q panel on each band (the player engine keeps ten bands).
 - **Custom images:** PNG, JPG and BMP stills are converted by diskOS itself and can be used as the screensaver.
-
-## See diskOS
-
-<table>
-<tr>
-<td align="center"><img src="docs/tour/beam-picker.png" width="220" alt="The Beam picker listing Cast and AirPlay TVs"><br><sub>Beam to a speaker or TV</sub></td>
-<td align="center"><img src="docs/tour/beam-now-playing.png" width="220" alt="Now Playing while beaming to Bedroom TV"><br><sub>Now Playing while beaming</sub></td>
-<td align="center"><img src="docs/tour/airplay-receiving.png" width="220" alt="AirPlay Receiving with the sender's song and artwork"><br><sub>AirPlay Receiving</sub></td>
-</tr>
-<tr>
-<td align="center"><img src="docs/tour/lyrics-timed.png" width="220" alt="Timed lyrics"><br><sub>Timed lyrics</sub></td>
-<td align="center"><img src="docs/tour/cover-flow.png" width="220" alt="Cover Flow"><br><sub>Album cover flow</sub></td>
-<td align="center"><img src="docs/tour/keyboard.png" width="220" alt="Search keyboard"><br><sub>Search and keyboard</sub></td>
-</tr>
-</table>
 
 **[See every screen in the diskOS tour](docs/TOUR.md).**
 
