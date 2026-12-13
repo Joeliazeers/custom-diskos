@@ -53,14 +53,43 @@ not bundled; the one exception is the Playlists tile picture (`ui/stock_tile_pla
 > Screenshots from the diskOS emulator (stock V2.57 backend with the diskOS UI), shown on a round bezel.
 > The track, its cover and the playlists are generated test data.
 
-What the Stock theme adds:
+What this fork adds on top of diskOS 1.2.3:
+
+**In the Stock theme**
 
 - **Now Playing:** a bare, full-screen cover that turns while playing (24 s per turn, frozen when paused); a tap shows or hides the controls.
-- **Turn to seek:** hold and turn along the rim to jog through the song, with a `m:ss / m:ss` pill (60 s per turn).
-- **Home:** a Playlists tile, and a contextual pill at the bottom (No SD card, Scanning music, Not playing, or Continue with the last song).
-- **Playlists:** a cover grid with a "+" card, and a playlist page with round Play, Shuffle and menu keys.
-- **EQ editor:** ten vertical faders, plus a Frequency / Q panel on each band (the player engine keeps ten bands).
-- **Custom images:** PNG, JPG and BMP stills are converted by diskOS itself and can be used as the screensaver.
+- **Turn to seek:** hold and turn along the rim to jog through the song, with a `m:ss / m:ss` pill (60 s per turn, not yet checked against the factory firmware).
+- **Home:** a Playlists tile, page dots under the battery, and a mini player at the bottom. With nothing playing it says No SD card, Scanning music,
+  No music found, Not playing, or offers to Continue with the last song.
+- **Playlists:** a cover grid with a "+" card, and a playlist page with round Play, Shuffle and menu keys and a cover on every row.
+- **Lyrics:** a blurred-cover backdrop, and the current line shown live on Now Playing.
+- **Volume:** a dial drawn around the edge of the screen; the Max Volume setting caps every level diskOS sends.
+- **Options:** a leaner Options page.
+- **Quick Settings:** two swipeable pages, with up to twelve tiles (ten while the playback-controls row is on).
+- **While the Disc is a receiver:** a quiet panel for USB DAC use and for Bluetooth receiving, and AirPlay receiving drawn like Now Playing with a turning cover.
+
+**EQ editor**
+
+- Ten vertical faders. Tap a band's frequency label to set its frequency and Q (the V2.57 player keeps ten bands, Q to one decimal).
+  Upstream diskOS edits gain only.
+
+**Library and search**
+
+- **Recently Added:** a list of the newest albums.
+- **Search** also finds playlists.
+
+**Screensaver and custom images**
+
+- PNG, JPG and BMP stills now work as the screensaver image on the real Disc. Upstream already lists them, but the stock converter never produced
+  the picture for those formats, so diskOS now converts them itself (GIFs were not affected).
+- A Screensaver tile in Quick Settings shows the saver at once. It is off by default; turn it on under Settings > Controls > Quick Settings.
+
+**Security**
+
+- Closes two services the stock system leaves listening on Wi-Fi (`dnsmasq` and `rpc.mountd`, the latter only when no share is exported) and
+  makes the Wi-Fi password files readable by root only.
+
+Most of this was tested in the emulator; builds from 9 and 10 December were also installed on a real Disc.
 
 ## Built around the Disc
 
