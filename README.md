@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/stock-theme/stock-theme-screens.png" alt="The Stock theme on the Disc: Home, Playlists, Equalizer and Screensaver" width="100%">
+  <img src="docs/assets/stock-theme/stock-theme-screens.png" alt="The Stock theme on the Disc: Home, Now Playing, Playlists, Equalizer and Screensaver" width="100%">
 </p>
 
 <h1 align="center">
@@ -51,7 +51,7 @@ not bundled; the one exception is the Playlists tile picture (`ui/stock_tile_pla
 
 > [!NOTE]
 > Screenshots from the diskOS emulator (stock V2.57 backend with the diskOS UI), shown on a round bezel.
-> Playlist names and covers are test data.
+> The track, its cover and the playlists are generated test data.
 
 What the Stock theme adds:
 
